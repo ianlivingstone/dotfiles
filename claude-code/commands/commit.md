@@ -78,7 +78,10 @@ Fixed bug in code              ❌ Not specific
 When the user invokes the /commit skill:
 
 1. **Run the commit.sh script** (it will handle everything):
-   - Use Bash tool to execute: `./claude-code/commands/commit.sh ai`
+   - Use Bash tool to execute: `~/.claude/commands/commit.sh ai`
+   - This is a GLOBAL command: always use the absolute installed path above, NOT a
+     repo-relative `./claude-code/...` path (that only resolves inside the dotfiles repo).
+     commit.sh is portable — it operates on the current directory's git repo.
    - That's it. The script does all the work.
 
 2. **What the script does** (you don't need to do any of this):
