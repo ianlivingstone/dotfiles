@@ -31,7 +31,7 @@ via `brew bundle` (idempotent — installs only what's missing). This runs autom
 inside `install`, `reinstall`, and `update`; run it ad-hoc with `brew bundle --file=Brewfile`.
 
 The `Brewfile` is the source of truth for brew packages. Tools installed by other means
-(Homebrew itself, nvm, gvm, rustup, gopls) are intentionally excluded and documented there.
+(Homebrew itself, nvm, gvm, gopls) are intentionally excluded and documented there.
 
 ## install Command
 

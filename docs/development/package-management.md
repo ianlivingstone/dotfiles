@@ -58,7 +58,8 @@ echo "mypackage:\$XDG_CONFIG_DIR/mypackage" >> packages.config
 - MUST add to packages.config before testing
 - MUST test with `status` before `reinstall`
 - SHOULD use XDG directories for application configs (`~/.config/`)
-- SHOULD use default target (`~/`) for shell configs (`.bashrc`, `.zshrc`, etc.)
+- SHOULD use default target (`~/`) for shell configs (`.bashrc`, `.zprofile`, etc.)
+- MUST NOT stow `~/.zshrc`: it is machine-local so installers can append to it; shared config lives in `zsh/.config/zsh/dotfiles.zsh`
 
 ## Package Configuration Format
 

@@ -21,7 +21,6 @@ To add a new global package:
 
 ## Current Global Packages
 
-- **@anthropic-ai/claude-code** - AI-powered coding assistant
 - **npm-check-updates** - Update package.json dependencies to latest versions
 - **http-server** - Simple HTTP server for local development
 - **nodemon** - Monitor for file changes and restart applications

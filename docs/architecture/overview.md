@@ -129,7 +129,9 @@ Done
 ```
 User opens shell
   ↓
-Load ~/.zshrc (symlink to shell/.zshrc)
+Load ~/.zshrc (machine-local, untracked)
+  ↓
+Source ~/.config/zsh/dotfiles.zsh (stowed from zsh/.config/zsh/)
   ↓
 Source shell modules in order:
   - path-resolution.sh (set paths)

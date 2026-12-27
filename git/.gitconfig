@@ -44,10 +44,10 @@
 [core]
     editor = nvim
     autocrlf = input
-    # Keep `git status` fast in large repos (and thus the shell prompt snappy):
-    # fsmonitor runs a background daemon that tracks changes; untrackedCache
-    # caches the untracked-file scan.
-    fsmonitor = true
+    # Cache the untracked-file scan to keep `git status` (and the prompt) fast.
+    # fsmonitor is deliberately not global: its daemon drops a socket in every
+    # .git, which breaks tools that copy clones (e.g. helm plugin install).
+    # Enable it per large repo with `git config core.fsmonitor true`.
     untrackedCache = true
 
 # URL overwrites for GitHub

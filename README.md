@@ -26,7 +26,7 @@ exec zsh                  # restart your shell
 
 The installer checks your dependencies, installs everything in the [`Brewfile`](Brewfile),
 and walks you through choosing your Git identity, SSH keys, and GPG signing key for this
-machine. If a version manager it doesn't manage (nvm, gvm, rustup) is missing, it prints
+machine. If a version manager it doesn't manage (nvm, gvm) is missing, it prints
 the exact command to install it.
 
 ## 🛠️ Everyday commands
@@ -57,7 +57,7 @@ Handy keys: `<Space>ff` find files · `<Space>fg` grep · `<Space>e` file explor
 
 | Config | Location |
 |--------|----------|
-| Shell | `~/.zshrc`, `~/.zprofile` |
+| Shell | `~/.config/zsh/dotfiles.zsh`, `~/.zprofile` (`~/.zshrc` stays a local file that sources `dotfiles.zsh`; put machine-specific exports there) |
 | Git | `~/.gitconfig` (+ machine-specific include) |
 | SSH | `~/.ssh/config` (+ machine-specific include) |
 | Tmux | `~/.tmux.conf` |

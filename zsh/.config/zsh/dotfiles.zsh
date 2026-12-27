@@ -1,24 +1,13 @@
 # Modular ZSH Configuration
 # Load shell modules in the correct order
+#
+# Stowed to ~/.config/zsh/dotfiles.zsh and sourced from ~/.zshrc. ~/.zshrc itself
+# is a real, untracked, machine-local file (written by `./dotfiles.sh install`), so
+# installers that append to it never touch this repo.
 
-# Get the directory containing the actual shell modules
-# The shell scripts are in the shell/ directory, not the zsh/ directory
-# Derive the dotfiles directory from this script's location, resolving symlinks
-SCRIPT_PATH="${BASH_SOURCE[0]:-${(%):-%N}}"
-
-# Resolve symlinks to get the real path
-if [[ -L "$SCRIPT_PATH" ]]; then
-    local target="$(readlink "$SCRIPT_PATH")"
-    # Handle relative symlinks by making them absolute
-    if [[ "$target" != /* ]]; then
-        SCRIPT_PATH="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)/$target"
-    else
-        SCRIPT_PATH="$target"
-    fi
-fi
-
-ZSH_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
-DOTFILES_DIR="$(dirname "$ZSH_DIR")"
+# Derive the dotfiles directory from this file's real location (:A resolves the
+# stow symlink): <repo>/zsh/.config/zsh/dotfiles.zsh -> <repo>
+DOTFILES_DIR="${${(%):-%N}:A:h:h:h:h}"
 SHELL_DIR="$DOTFILES_DIR/shell"
 
 # Load utility functions

@@ -179,11 +179,14 @@ fi
 ### NVM (Node Version Manager)
 
 ```bash
-# Installation
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash
+# Installation (into XDG config, not nvm's default ~/.nvm; PROFILE=/dev/null
+# stops the installer appending nvm setup to ~/.zshrc — shell/nvm.sh handles it)
+export NVM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
+mkdir -p "$NVM_DIR"
+curl --proto '=https' --tlsv1.2 -o- -sSfL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | PROFILE=/dev/null bash
 
-# Shell integration (added by dotfiles)
-export NVM_DIR="$HOME/.nvm"
+# Shell integration (shell/nvm.sh, lazy-loaded)
+export NVM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 
 # Usage
@@ -209,8 +212,9 @@ gvm use go1.24.1 --default
 ### Rustup (Rust Version Manager)
 
 ```bash
-# Installation
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# Installation (Brewfile; keg-only, so shell/rust.sh adds its bin to PATH)
+brew install rustup
+rustup default stable
 
 # Shell integration (added by dotfiles)
 source "$HOME/.cargo/env"
@@ -250,7 +254,7 @@ command -v gvm  # Should exist
 # Problem: nvm/gvm commands not available
 
 # Check shell integration
-echo $NVM_DIR  # Should show ~/.nvm
+echo $NVM_DIR  # Should show ~/.config/nvm
 which gvm      # Should show path
 
 # Reload shell configuration

@@ -51,13 +51,19 @@ load_config() {
     fi
 }
 
-# Add directory to PATH if not already present
+# Prepend directory to PATH, moving it to the front if already present.
+# Moving (not skipping) matters in nested shells (tmux panes, subshells): they
+# inherit PATH, then `brew shellenv` re-prepends /opt/homebrew/bin, which would
+# otherwise shadow version-managed tools (gvm go, nvm node, cargo).
 # Usage: add_to_path /path/to/directory
 add_to_path() {
     local dir_path="$1"
-    if [[ -d "$dir_path" ]] && [[ ":$PATH:" != *":$dir_path:"* ]]; then
-        export PATH="$dir_path:$PATH"
-    fi
+    [[ -d "$dir_path" ]] || return 0
+    local rest=":$PATH:"
+    rest="${rest//:"$dir_path":/:}"
+    rest="${rest#:}"
+    rest="${rest%:}"
+    export PATH="$dir_path${rest:+:$rest}"
 }
 
 # Show warning message with consistent format

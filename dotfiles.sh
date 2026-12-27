@@ -14,6 +14,9 @@ source "$DOTFILES_DIR/shell/utils.sh"
 # XDG Base Directory - use centralized function
 XDG_CONFIG_DIR="$(get_xdg_config_dir)"
 
+# NVM lives in XDG config (matches shell/nvm.sh), not nvm's default ~/.nvm
+export NVM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
+
 # Read packages from config file
 PACKAGES=()
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -135,6 +138,14 @@ check_dependencies() {
         missing_deps+=("shellcheck")
     fi
 
+    if ! command -v cmake &> /dev/null; then
+        missing_deps+=("cmake")
+    fi
+
+    if ! command -v claude &> /dev/null; then
+        missing_deps+=("claude")
+    fi
+
     # Note: Python is managed by uv (checked in shell/uv.sh module)
 
     # Check for Go tools (can be auto-installed)
@@ -147,7 +158,7 @@ check_dependencies() {
     fi
 
     # Check for development environment managers
-    if ! command -v nvm &> /dev/null && [[ ! -s "$HOME/.nvm/nvm.sh" ]]; then
+    if ! command -v nvm &> /dev/null && [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
         missing_deps+=("nvm")
     fi
 
@@ -155,7 +166,8 @@ check_dependencies() {
         missing_deps+=("gvm")
     fi
 
-    if ! command -v rustup &> /dev/null; then
+    # rustup is keg-only in Homebrew, so it may not be linked onto PATH
+    if ! command -v rustup &> /dev/null && [[ ! -x "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/rustup/bin/rustup" ]]; then
         missing_deps+=("rustup")
     fi
 
@@ -218,7 +230,7 @@ check_dependencies() {
         local brew_missing=()
         for dep in "${missing_deps[@]}"; do
             case $dep in
-                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|jj|shellcheck|uv|gpg|docker)
+                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|jj|shellcheck|uv|gpg|docker|cmake|claude|rustup)
                     brew_missing+=("$dep")
                     ;;
                 "docker-upgrade")
@@ -231,13 +243,10 @@ check_dependencies() {
                     echo -e "  ${RED}•${NC} gopls: go install golang.org/x/tools/gopls@latest"
                     ;;
                 "nvm")
-                    echo -e "  ${RED}•${NC} NVM: curl --proto '=https' --tlsv1.2 -o- -sSfL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash"
+                    echo -e "  ${RED}•${NC} NVM: mkdir -p \"$NVM_DIR\" && curl --proto '=https' --tlsv1.2 -o- -sSfL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | NVM_DIR=\"$NVM_DIR\" PROFILE=/dev/null bash"
                     ;;
                 "gvm")
                     echo -e "  ${RED}•${NC} GVM: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/moovweb/gvm/master/binscripts/gvm-installer | bash"
-                    ;;
-                "rustup")
-                    echo -e "  ${RED}•${NC} Rustup: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
                     ;;
             esac
         done
@@ -742,6 +751,39 @@ configure_hostname() {
     fi
 }
 
+# ~/.zshrc is a real, machine-local file (not stowed) so tools can append to it
+# freely; it just sources the stowed ~/.config/zsh/dotfiles.zsh. Idempotent.
+ensure_zshrc_loader() {
+    local zshrc="$HOME/.zshrc"
+    local loader='[[ -f "$HOME/.config/zsh/dotfiles.zsh" ]] && source "$HOME/.config/zsh/dotfiles.zsh"'
+    local header='# Machine-local zsh config (not tracked). Dotfiles config is loaded below;
+# installers may append their own lines after it.'
+
+    # Older installs stowed ~/.zshrc as a symlink into this repo: replace it.
+    if [[ -L "$zshrc" ]]; then
+        local link
+        link="$(readlink "$zshrc")"
+        [[ "$link" != /* ]] && link="$HOME/$link"
+        if [[ "$link" == "$DOTFILES_DIR"/* ]]; then
+            rm -f "$zshrc"
+        fi
+    fi
+
+    if [[ ! -e "$zshrc" ]]; then
+        printf '%s\n%s\n' "$header" "$loader" > "$zshrc"
+        chmod 644 "$zshrc"
+        echo "   Created ~/.zshrc (loads ~/.config/zsh/dotfiles.zsh)"
+    elif ! grep -qF "$loader" "$zshrc"; then
+        # Prepend so dotfiles load first and appended tool lines can override them.
+        local tmp
+        tmp="$(mktemp)"
+        { printf '%s\n%s\n\n' "$header" "$loader"; cat "$zshrc"; } > "$tmp"
+        cat "$tmp" > "$zshrc"
+        rm -f "$tmp"
+        echo "   Added dotfiles loader to existing ~/.zshrc"
+    fi
+}
+
 install_dotfiles() {
     local skip_dep_check="${1:-false}"
 
@@ -757,6 +799,10 @@ install_dotfiles() {
 
     # Change to dotfiles directory
     cd "$DOTFILES_DIR"
+
+    # Pre-create so stow links the file, not the whole dir (which would make zsh
+    # write anything it puts in ~/.config/zsh into the repo).
+    mkdir -p "$HOME/.config/zsh"
 
     # Use stow to link each package directory
     echo -e "${YELLOW}🔗 Stowing all dotfiles...${NC}"
@@ -780,6 +826,7 @@ install_dotfiles() {
             stow --restow --target="$target" "$package"
         fi
     done
+    ensure_zshrc_loader
 
     # Link starship config
     echo -e "${YELLOW}🔗 Linking starship config...${NC}"
@@ -951,8 +998,7 @@ show_status() {
     if [[ "${DOTFILES_NVM_LOADED:-}" != "1" ]]; then
         if command -v nvm &>/dev/null; then
             export DOTFILES_NVM_LOADED=1
-        elif [[ -s "$HOME/.nvm/nvm.sh" ]]; then
-            export NVM_DIR="$HOME/.nvm"
+        elif [[ -s "$NVM_DIR/nvm.sh" ]]; then
             source "$NVM_DIR/nvm.sh" &>/dev/null
             export DOTFILES_NVM_LOADED=1
         fi
@@ -1293,11 +1339,9 @@ upgrade_environment() {
     echo ""
 
     # --- Node: latest LTS via nvm ---
-    local nvm_dir="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
-    if [[ -s "$nvm_dir/nvm.sh" ]]; then
+    if [[ -s "$NVM_DIR/nvm.sh" ]]; then
         echo -e "${BLUE}📦 Node: installing latest LTS...${NC}"
-        export NVM_DIR="$nvm_dir"
-        source "$nvm_dir/nvm.sh"
+        source "$NVM_DIR/nvm.sh"
         if nvm install --lts; then
             nvm alias default 'lts/*' >/dev/null 2>&1
             set_version_pin node "$(nvm version 'lts/*' 2>/dev/null)"   # e.g. v22.11.0
@@ -1349,7 +1393,7 @@ upgrade_environment() {
     # --- Homebrew tool floors: record the now-installed versions ---
     echo -e "${BLUE}📌 Recording installed Homebrew tool versions...${NC}"
     local t ver
-    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb jj gh delta; do
+    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb jj gh delta cmake claude rustup; do
         grep -qE "^${t}:" "$DOTFILES_DIR/versions.config" 2>/dev/null || continue
         command -v "$t" &> /dev/null || continue
         case "$t" in

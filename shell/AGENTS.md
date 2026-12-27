@@ -14,9 +14,14 @@ The shell package provides a modular Zsh configuration system with graceful erro
 
 ## Module Structure
 
+Entry point: `zsh/.config/zsh/dotfiles.zsh` (stowed to `~/.config/zsh/dotfiles.zsh`)
+loads these modules. `~/.zshrc` is NOT stowed: it is a real, machine-local file that
+`dotfiles.sh install` creates (or prepends to) with one line sourcing `dotfiles.zsh`,
+so installers that append to `~/.zshrc` never modify the repo. Machine-specific
+exports (personal paths, per-machine vars) MUST go in `~/.zshrc`, never in the repo.
+
 ```
 shell/
-├── .zshrc              # Minimal entry point & module loader
 ├── utils.sh            # Shared utility functions
 ├── core.sh             # PATH, completion, basic settings
 ├── aliases.sh          # Command aliases
@@ -50,7 +55,7 @@ Provides shared functions used across all modules:
 
 - **`get_shell_dir()`** - Portable path resolution with symlink support
 - **`get_version_requirement()`** - Read versions from centralized config
-- **`add_to_path()`** - Safe PATH management with deduplication
+- **`add_to_path()`** - Prepends to PATH, moving an existing entry to the front (so inherited PATHs in nested shells cannot shadow version-managed tools)
 - **`show_warning()`** - Consistent warning message format
 - **`load_config()`** - Config file loading with fallbacks (legacy)
 
@@ -194,7 +199,7 @@ fi
 source shell/module.sh
 
 # Test module loading order
-source shell/.zshrc
+source zsh/.config/zsh/dotfiles.zsh
 
 # Validate path resolution
 echo $SHELL_DIR

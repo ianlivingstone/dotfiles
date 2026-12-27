@@ -12,6 +12,10 @@ nvim/.config/nvim/*.backup
 # Claude Code local settings (but not shared settings.json)
 .claude/settings.local.json
 
+# Claude Code cloud-synced skills (written through the ~/.claude/skills symlink;
+# per-account, keyed by account/org IDs)
+claude-code/skills/synced/
+
 # Common editor temporary files
 .DS_Store
 *.swp

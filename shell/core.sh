@@ -17,6 +17,10 @@ export GPG_TTY=$(tty)
 #   -X because it interferes with the alt-screen that mouse reporting needs.)
 export LESS="-FR --mouse --wheel-lines=3"
 
+# Keep PATH entries unique (first occurrence wins), so nested shells that
+# re-prepend directories don't accumulate duplicates.
+typeset -U PATH path  # both: -U on the array alone misses scalar `PATH=` assignments
+
 # Homebrew environment — cache `brew shellenv` output instead of forking brew on
 # every shell. Regenerate only when the brew binary is newer than the cache.
 local brew_bin=""
@@ -68,3 +72,6 @@ zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path "$zcompcache"
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+# Re-scan $PATH when completing command names, so binaries installed after the
+# shell started (brew/cargo/go/npm installs) show up without a manual `rehash`.
+zstyle ':completion:*' rehash true

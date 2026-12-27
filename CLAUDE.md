@@ -118,6 +118,7 @@ This is a bash/shell-based dotfiles management system for macOS using GNU Stow.
 **MUST store personal data in XDG directories, NEVER in repository:**
 - Git identity: `~/.config/git/machine.config`
 - SSH keys: `~/.config/ssh/machine.config`
+- Shell env vars / personal paths: `~/.zshrc` (real, untracked file; it sources the stowed `~/.config/zsh/dotfiles.zsh`)
 - GPG keys: Referenced in git machine.config
 
 **MUST use native tool includes:**

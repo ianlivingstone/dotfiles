@@ -28,6 +28,8 @@ brew "jj"            # Jujutsu VCS (configured in jj/ and shell/jj.sh)
 
 # Languages / runtimes
 brew "uv"            # Python package/project manager (Python itself managed by uv)
+brew "cmake"         # C/C++ build system (native extensions, treesitter/plugin builds)
+brew "rustup"        # Rust toolchain manager; keg-only — shell/rust.sh adds its bin to PATH
 
 # CLI utilities
 brew "ripgrep"       # rg
@@ -35,6 +37,9 @@ brew "jq"
 brew "just"
 brew "duckdb"
 brew "shellcheck"    # shell linting (Claude Code hooks + script validation)
+
+# AI tooling
+cask "claude-code"   # Claude Code CLI (`claude`)
 
 # Containers
 cask "docker-desktop"   # Docker Desktop — provides the engine, GUI, and the docker CLI
@@ -44,6 +49,5 @@ cask "docker-desktop"   # Docker Desktop — provides the engine, GUI, and the d
 #   brew    - bootstrap; installs itself
 #   nvm     - Node version manager; custom XDG install + lazy-load (shell/nvm.sh)
 #   gvm     - Go version manager; no Homebrew formula (shell/gvm.sh)
-#   rustup  - self-managing toolchain installer (shell/rust.sh)
 #   gopls   - installed via `go install` so it tracks the active Go toolchain
 # ------------------------------------------------------------------------------

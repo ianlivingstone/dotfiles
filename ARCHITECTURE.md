@@ -149,6 +149,7 @@ The installer validates and guides installation of all required tools:
 - **Core tools**: `stow`, `starship`, `git`, `zsh`, `luarocks`, `rg`, `brew`
 - **Containerization**: `docker` (version 28+)
 - **Editors**: `nvim`, `tmux`, `tig`
+- **Build / AI tooling**: `cmake`, `claude` (Claude Code cask)
 - **Version managers**: `nvm`, `gvm`, `rustup`
 - **Security tools**: `gpg`
 
