@@ -120,6 +120,9 @@ bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow
   `npm:eslint` (every 9.x is marked deprecated on npm).
 - Run mise commands from `$HOME` (or with `-C ~`) so a project's `mise.toml` doesn't
   change what gets locked. CI checks the lock is in sync (`mise lock --global --dry-run`).
+- Projects' version files (`.nvmrc`, `.go-version`, `go.mod`, …) are honored but not
+  locked (`lockfile_idiomatic_version_files = false`); otherwise installing one under
+  `$HOME` writes its version into the global `mise.lock`.
 - Shims are on PATH for every shell; interactive shells also `mise activate`, which
   `dotfiles.zsh` does *last* — its hooks fire on every `cd`, and modules `cd` while
   loading.

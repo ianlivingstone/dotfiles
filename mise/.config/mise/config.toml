@@ -27,3 +27,6 @@ duckdb = "2.0"     # nixpkgs lags a major version, so it lives here
 lockfile = true
 # Let projects pin versions with the files they already have.
 idiomatic_version_file_enable_tools = ["node", "python", "go"]
+# ...but don't record those projects' versions in this (global) mise.lock: for a
+# project under $HOME with no mise.toml of its own, mise would otherwise lock here.
+lockfile_idiomatic_version_files = false
