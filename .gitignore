@@ -31,7 +31,6 @@ claude-code/skills/synced/
 # Any accidentally created machine configs in wrong location
 **/machine.config
 **/machines/
-.claude/hook-output.log
 
 # Secrets / keys / credentials — never commit these (defense against an accidental `git add .`)
 .env

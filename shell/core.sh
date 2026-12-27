@@ -21,6 +21,12 @@ export LESS="-FR --mouse --wheel-lines=3"
 # re-prepend directories don't accumulate duplicates.
 typeset -U PATH path  # both: -U on the array alone misses scalar `PATH=` assignments
 
+# Nix: the installer hooks /etc/zshrc on macOS, but Ubuntu's zsh never reads
+# /etc/profile.d, so load the daemon profile ourselves when nix isn't on PATH yet.
+if (( ! $+commands[nix] )) && [[ -r /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]]; then
+    source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+fi
+
 # Homebrew environment — cache `brew shellenv` output instead of forking brew on
 # every shell. Regenerate only when the brew binary is newer than the cache.
 local brew_bin=""
@@ -42,6 +48,16 @@ if [[ -n "$brew_bin" ]]; then
         fi
     fi
     [[ -s "$brew_cache" ]] && source "$brew_cache"
+
+    # PATH order is mise → Nix → Homebrew → system. `brew shellenv` prepends its
+    # dirs, which would shadow Nix-installed tools, so move them to just ahead of
+    # the first system directory (keeping brew's git ahead of Apple's /usr/bin/git).
+    if [[ -n "$HOMEBREW_PREFIX" ]]; then
+        local -a brew_dirs=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin")
+        local -a non_brew=(${path:|brew_dirs})
+        local -i sys_idx=${non_brew[(i)(/usr/local/bin|/usr/bin|/bin|/usr/sbin|/sbin)]}
+        path=("${(@)non_brew[1,sys_idx-1]}" "${brew_dirs[@]}" "${(@)non_brew[sys_idx,-1]}")
+    fi
 fi
 
 # Fix compinit security check

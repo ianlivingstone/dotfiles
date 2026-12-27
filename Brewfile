@@ -23,7 +23,7 @@ brew "luarocks"      # Neovim Lua rocks
 
 # Version control
 brew "tig"           # git TUI
-brew "gh"            # GitHub CLI (used by the pr-review skill)
+brew "gh"            # GitHub CLI
 brew "jj"            # Jujutsu VCS (configured in jj/ and shell/jj.sh)
 
 # Languages / runtimes

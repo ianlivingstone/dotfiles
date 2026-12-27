@@ -44,7 +44,7 @@ SECURE_CURL="curl --proto '=https' --tlsv1.2"
 show_help() {
     echo "🏠 Dotfiles Management Script"
     echo ""
-    echo "Usage: $0 [COMMAND]"
+    echo "Usage: ${ZSH_ARGZERO:-$0} [COMMAND]"
     echo ""
     echo "Commands:"
     echo "  install     Install/link all dotfiles (default)"
@@ -55,13 +55,16 @@ show_help() {
     echo "  upgrade     Upgrade everything to latest + record new pins in versions.config"
     echo "  help        Show this help message"
     echo ""
+    echo "Options:"
+    echo "  --non-interactive   Skip identity/key/hostname prompts (CI, re-provisioning)"
+    echo ""
     echo "Examples:"
-    echo "  $0              # Install dotfiles"
-    echo "  $0 install      # Install dotfiles"
-    echo "  $0 uninstall    # Remove dotfiles"
-    echo "  $0 status       # Check status"
-    echo "  $0 update       # Converge tools to pinned versions"
-    echo "  $0 upgrade      # Upgrade everything to latest"
+    echo "  ${ZSH_ARGZERO:-$0}              # Install dotfiles"
+    echo "  ${ZSH_ARGZERO:-$0} install      # Install dotfiles"
+    echo "  ${ZSH_ARGZERO:-$0} uninstall    # Remove dotfiles"
+    echo "  ${ZSH_ARGZERO:-$0} status       # Check status"
+    echo "  ${ZSH_ARGZERO:-$0} update       # Converge tools to pinned versions"
+    echo "  ${ZSH_ARGZERO:-$0} upgrade      # Upgrade everything to latest"
 }
 
 check_dependencies() {
@@ -833,6 +836,32 @@ install_dotfiles() {
     mkdir -p ~/.config
     ln -sf "$DOTFILES_DIR/misc/starship.toml" ~/.config/starship.toml
 
+    if [[ "$DOTFILES_NONINTERACTIVE" == "1" ]]; then
+        echo ""
+        echo -e "${YELLOW}⏭️  Non-interactive: skipping Git identity, SSH/GPG keys, and hostname${NC}"
+    else
+        configure_identity || return 1
+    fi
+
+    # Install Tmux Plugin Manager (TPM) for session persistence
+    echo ""
+    source "$DOTFILES_DIR/shell/tmux.sh"
+    install_tmux_plugins
+
+    echo ""
+    echo -e "${GREEN}✅ Dotfiles installation complete!${NC}"
+
+    # Update development environment versions
+    echo ""
+    update_environment
+
+    echo ""
+    echo -e "${BLUE}🔄 Please restart your shell or run 'source ~/.zshrc' to apply changes${NC}"
+}
+
+# Prompt for this machine's Git identity, SSH/GPG keys, and hostname, and write the
+# machine-specific configs. Skipped by --non-interactive (CI, re-provisioning).
+configure_identity() {
     echo ""
     echo -e "${BLUE}🔐 Setting up SSH and GPG keys for this machine...${NC}"
     echo ""
@@ -880,21 +909,6 @@ install_dotfiles() {
 
     # Configure hostname
     configure_hostname
-
-    # Install Tmux Plugin Manager (TPM) for session persistence
-    echo ""
-    source "$DOTFILES_DIR/shell/tmux.sh"
-    install_tmux_plugins
-
-    echo ""
-    echo -e "${GREEN}✅ Dotfiles installation complete!${NC}"
-
-    # Update development environment versions
-    echo ""
-    update_environment
-
-    echo ""
-    echo -e "${BLUE}🔄 Please restart your shell or run 'source ~/.zshrc' to apply changes${NC}"
 }
 
 uninstall_dotfiles() {
@@ -1422,6 +1436,18 @@ upgrade_environment() {
     echo -e "${GREEN}✅ Upgrade complete.${NC}"
     echo -e "${BLUE}💡 Review the new pins before committing:${NC} git diff versions.config nvim/lazy-lock.json"
 }
+
+# Flags may appear anywhere; strip them before dispatching on the command.
+# DOTFILES_NONINTERACTIVE=1 in the environment works too (e.g. in CI).
+DOTFILES_NONINTERACTIVE="${DOTFILES_NONINTERACTIVE:-0}"
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --non-interactive) DOTFILES_NONINTERACTIVE=1 ;;
+        *) args+=("$arg") ;;
+    esac
+done
+set -- "${args[@]}"
 
 # Main script logic
 case "${1:-help}" in
