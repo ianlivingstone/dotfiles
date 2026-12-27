@@ -394,13 +394,48 @@ Consequences for the plan:
 5. **gnupg build cost:** keep tests on locally (it's the signing tool). CI must not rebuild it on every PR: cache the build (Determinate's FlakeHub Cache / magic-nix-cache, or Cachix) before the macOS darwin-build job lands in 2.1.
 4. **Per-tool exceptions to "general tools → Nix"** where nixpkgs lags meaningfully: `duckdb` → mise; `gnupg` → Nix with a 2.5.24 override (`nix/gnupg.nix`, see 2.1).
 
+### Phase 1 — mise for runtimes (2026-12-26)
+
+Homebrew's mise 2026.12.17 passed the gate: `--version` 30–50 ms, `hook-env` ~40 ms warm, and uv / biome / duckdb install (its HTTP client handles the TLS 1.3-only Sigstore host).
+
+What landed:
+- **`mise/` Stow package** at `mise/.config/mise/` (target `$HOME`, so `~/.config/mise` folds into the repo and `mise.lock` + `locks/` are written there and committed). 14 tools: node, go, python, rust, uv, duckdb, gopls, and the 7 npm tools.
+- **Prefixes in config, exact versions in the lock** (`node = "24"` → 24.24.0). Exceptions: `rust = "1.101.0"` (rustup can't resolve prefixes) and `npm:eslint = "9.39.2"` (every 9.x is deprecated on npm, so a prefix stays unresolved). Resolving the prefixes moved several tools to newer patch/minor releases (node 24.18→24.24, go 1.26.4→1.26.12, uv, biome, typespec, prettier, nodemon, ncu).
+- **Shell:** `shell/mise.sh` puts shims on PATH for every shell; `activate_mise` runs *last* in `dotfiles.zsh`. Activating earlier made startup ~1 s: mise's chpwd hook (~60 ms) fired on every `cd` the modules make while loading. Deleted `nvm.sh`, `gvm.sh`, `rust.sh`, `uv.sh`; `languages.sh` is 2 lines. mise's rust bin path is `~/.cargo/bin`, so `cargo install`ed tools still resolve.
+- **`dotfiles.sh`:** nvm/gvm/gopls/uv-Python/npm-globals and just/duckdb blocks → `mise install --locked` (update) and `mise upgrade && mise lock --global` (upgrade); `check_dependencies` checks `mise` instead of nvm/gvm/rustup/uv/duckdb; 1,464 → ~1,150 lines. `status` lists every mise tool with ✅/❌.
+- **Removed:** `npm-globals/`, `get_version_requirement` + `install_npm_globals`, runtime entries in `versions.config`, `uv`/`rustup`/`duckdb` from the Brewfile (+ `mise`).
+- **Checks:** `owner-overlap` (mise vs Brewfile formulas; extend to `nix/packages.nix` in Phase 2); CI job `mise-lock` (`mise lock --global --dry-run` must report 0 changes — needs network, so it's not a flake check). Read-only `mise ls|current|doctor|which|where` allowed in `.claude/settings.json`.
+
+Not yet verified:
+- [x] Shell startup: 0.14 s on power vs the 0.24 s baseline (nvm/gvm/uv modules gone; mise activates last). Earlier readings of 0.37 s were taken while the laptop was throttled at 7% battery
+- [ ] User cleanup after a few days on mise: `brew uninstall rust rustup uv duckdb`; `rm -r ~/.config/nvm ~/.gvm ~/.local/share/uv/python`
+
+### Phase 2 — Nix for CLI tools on macOS (2026-12-26, built; awaiting activation)
+
+What landed (system built with `nix build`, not yet activated):
+- `flake.nix` + nix-darwin input (`darwinConfigurations.default`); `nix/darwin.nix`, `nix/packages.nix` (17 tools + gnupg), `nix/gnupg.nix` (2.5.24; reused the earlier 37-min build), `nix/mise.nix` (Linux only).
+- **nix-darwin doesn't manage shell files** (`programs.zsh/bash.enable = false`). Its `/etc/zshrc` would drop Apple's Home/End/Delete key bindings and turn on `SHARE_HISTORY`; instead `shell/core.sh` adds `/run/current-system/sw/bin` + its zsh completions. Bonus: no `/etc/*.before-nix-darwin` renames needed. nix-darwin still writes `/etc/ssh/ssh(d)_config.d/*`, `pam.d/sudo_local` (empty), `sudoers.d`, `ssl/certs`, `terminfo`.
+- **mise stays a Homebrew formula on macOS**, declared in `homebrew.brews`. Large binaries launched from the read-only `/nix/store` re-run macOS's launch security check every time: mise (180 MB) costs ~150 ms per launch from the store vs ~10 ms from Homebrew; re-signing ad-hoc didn't help (0 user / 0 sys time — it's all pre-exec). Small Nix binaries pay this once after each update.
+- **`source_cached_init`** (`shell/utils.sh`) replaces starship's mtime-based init cache: Nix store files are dated 1970, so updates show up only as a new resolved path. Also used for direnv's hook.
+- **direnv + nix-direnv:** `direnv/` Stow package (`direnvrc` loads nix-direnv from a profile path), `shell/direnv.sh`, activated after mise.
+- **Brewfile** shrunk to mise + 2 casks, mirroring `homebrew.*` until Phase 3 drops `brew bundle` from `dotfiles.sh`. `owner-overlap` now checks Nix vs mise vs Homebrew (Brewfile + `homebrew.brews`).
+- **CI:** evaluates (doesn't build) the macOS system on Ubuntu. Building on PRs would rebuild gnupg (~40 min) without a binary cache; full builds move to the weekly macOS install test (3.2). Cachix/FlakeHub cache: not set up (needs an account).
+- Dropped from the planned list: `delta` (not installed/used), `zsh` (login shell is `/bin/zsh`).
+
+Remaining (user):
+- [ ] Activate: `sudo nix run nix-darwin -- switch --flake .#default --impure` (stage new files first: flakes only see tracked files)
+- [ ] Point gpg-agent at Nix's pinentry and restart GnuPG's daemons on 2.5.24 from Nix
+- [ ] New shell: `which -a git gpg nvim tmux rg jq gh starship` → `/run/current-system/sw/bin` first; startup time unchanged
+- [ ] `brew uninstall` the formulas Nix now provides (and `jj`, `rust`, `rustup`, `uv`, `duckdb`, `zsh` from Phase 1)
+- [ ] Fresh-install gap until Phase 3: `dotfiles.sh install` doesn't run darwin-rebuild yet (README documents the manual step); Brewfile + `versions.config` deleted in Phase 3
+
 ## Implementation Checklist
 
 - [x] 0.1: Harness diet — `CLAUDE.md` ≤ 100 lines with the boundary; delete `ARCHITECTURE.md`, component `AGENTS.md` (except shell), `docs/` (except this plan), repo agents and commands; one syntax hook; tighten allows
 - [x] 0.2: Flake with checks for all systems; `ci.yml` on PRs
 - [x] 0.3: `core.sh` PATH order + nix-daemon sourcing, `--non-interactive` (portable `stat` not needed: the only BSD-only call is already macOS-guarded)
-- [ ] 1.1: mise Stow package + `mise.lock`; idiomatic version files; `shell/mise.sh`; delete nvm/gvm/npm-globals; overlap check
-- [ ] 2.1: nix-darwin + shared `nix/packages.nix`; casks via `homebrew`; direnv + nix-direnv for flake projects; then delete Brewfile + `versions.config`
+- [x] 1.1: mise Stow package + `mise.lock`; idiomatic version files; `shell/mise.sh`; delete nvm/gvm/npm-globals; overlap check (user cleanup pending)
+- [~] 2.1: nix-darwin + shared `nix/packages.nix`; casks via `homebrew`; direnv + nix-direnv for flake projects — built, awaiting activation; Brewfile + `versions.config` removal moves to Phase 3
 - [ ] 3.1: Shrink `dotfiles.sh` with OS-dispatch seams; `rollback`
 - [ ] 3.2: macOS fresh-install e2e (incl. per-project fixtures)
 - [ ] **Gate:** Phases 0–3 verified on every Mac

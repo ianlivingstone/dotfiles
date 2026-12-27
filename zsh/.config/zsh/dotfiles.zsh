@@ -38,5 +38,10 @@ fi
 # SSH and GPG agent management
 source "$SHELL_DIR/agents.sh"
 
-# Shell prompt and status (load last)
+# Shell prompt and status
 source "$SHELL_DIR/prompt.sh"
+
+# Prompt/cd hooks go in last so they don't fire while the modules above load.
+# direnv after mise, so a project's flake environment wins over its mise versions.
+(( $+functions[activate_mise] )) && activate_mise
+(( $+functions[activate_direnv] )) && activate_direnv

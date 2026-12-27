@@ -15,3 +15,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - run: nix flake check --print-build-logs
+      # Evaluate (don't build) the macOS system: catches typos, missing packages, and
+      # bad options without a macOS runner or rebuilding gnupg (~40 min, not in the
+      # public cache). Full macOS builds run in the weekly install test (Phase 3).
+      - name: macOS system evaluates
+        run: nix eval --impure --raw .#darwinConfigurations.default.system.drvPath
+
+  # mise.lock must match mise's config. Needs the network to resolve versions, so it
+  # can't be a (sandboxed) flake check.
+  mise-lock:
+    runs-on: ubuntu-latest
+    env:
+      MISE_CONFIG_DIR: ${{ github.workspace }}/mise/.config/mise
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: false
+          cache: false
+      - name: mise.lock is in sync with config.toml
+        run: |
+          out=$(mise lock --global --dry-run 2>&1)
+          echo "$out" | tail -5
+          grep -q '→ 0 of [0-9]* platform entries would change' <<<"$out"

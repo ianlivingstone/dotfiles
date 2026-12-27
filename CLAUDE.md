@@ -9,16 +9,16 @@ Each tool has exactly one owner.
 
 | Thing | Owner | Where |
 |---|---|---|
-| General CLI tools (git, nvim, tmux, rg, jq, gh, …) | Homebrew → Nix in Phase 2 | `Brewfile` → `nix/packages.nix` |
-| Language runtimes + their tools (node, go, python, rust, gopls, npm globals, uv) | nvm/gvm/uv → mise in Phase 1 | `versions.config` → `mise/config.toml` |
-| GUI apps (claude-code, docker-desktop) | Homebrew casks | `Brewfile` → nix-darwin `homebrew` module |
+| General CLI tools (git, gpg, nvim, tmux, rg, jq, gh, direnv, …) | Nix | `nix/packages.nix` (gnupg 2.5: `nix/gnupg.nix`) |
+| Language runtimes + their tools (node, go, python, rust, gopls, uv, duckdb, npm tools) | mise | `mise/.config/mise/config.toml` (prefixes) + `mise.lock` (exact) |
+| GUI apps (claude-code, docker-desktop) + mise's binary on macOS | Homebrew, declared in nix-darwin | `homebrew.*` in `nix/darwin.nix` (mirrored in `Brewfile` until Phase 3) |
 | Every file in `$HOME` | GNU Stow | package dirs + `packages.config` |
 | Personal / machine data (identity, keys, hostname) | `dotfiles.sh install` prompts | `~/.config/{git,ssh}/machine.config`, `~/.gnupg/*.conf` |
 
-Until a phase lands, add things where they live today (left side). Tie-breaker for
-anything new: a file a human edits → Stow package; a runtime or something installed
-via `go install`/`npm i -g`/`cargo install`/`uv tool` → mise; any other program → Nix;
-a GUI app → cask.
+Tie-breaker for anything new: a file a human edits → Stow package; a runtime or
+something installed via `go install`/`npm i -g`/`cargo install`/`uv tool` → mise; any
+other program → Nix; a GUI app → cask. `nix/checks/owner-overlap.sh` fails if a tool
+has two owners. Formulas you `brew install` by hand outside these lists are yours.
 
 ## Hard rules
 
@@ -56,7 +56,8 @@ a GUI app → cask.
   you re-stow.
 - Stow folds a directory into a single symlink when the target dir doesn't exist yet,
   so tools then write into the repo through it (`~/.claude/commands`,
-  `~/.claude/skills`, `~/.config/nvim`). `install` pre-creates `~/.config/zsh` to
+  `~/.claude/skills`, `~/.config/nvim`, `~/.config/mise` — on purpose, so
+  `mise.lock` and `locks/` get committed). `install` pre-creates `~/.config/zsh` to
   avoid this; `claude-code/skills/synced/` is gitignored for the same reason. For a
   new package whose target is runtime-writable, pre-create the dir or gitignore it.
 - `.stowrc` ignores `*.md`, so `AGENTS.md`/`README.md` are never linked — except
@@ -91,7 +92,34 @@ a GUI app → cask.
 ./dotfiles.sh status                        # what's linked, what's out of date
 ./dotfiles.sh update | upgrade | reinstall | uninstall
 nix flake check                             # all checks (needs Nix)
-bash nix/checks/shell.sh .                  # same checks without Nix:
-bash nix/checks/stow.sh .                   #   shell syntax, stow dry-run,
-bash nix/checks/no-store-paths.sh .         #   no /nix/store paths in packages
+bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow,
+                                            #   no-store-paths, owner-overlap
 ```
+
+## Nix (macOS: nix-darwin)
+
+- Apply (from the repo): `sudo darwin-rebuild switch --flake .#default --impure`
+  (`--impure` reads `SUDO_USER`/`USER` so no username is committed). Build without
+  applying: `nix build --impure .#darwinConfigurations.default.system`. Undo:
+  `sudo darwin-rebuild --rollback`. Flakes only see files git tracks: stage new files first.
+- nix-darwin does **not** manage `/etc/zshrc`/`zshenv`/`bashrc` (Apple's key bindings
+  and history settings stay); `shell/core.sh` adds `/run/current-system/sw/bin` and its
+  zsh completions instead.
+- Large binaries in `/nix/store` start slowly on macOS (the launch security check is
+  re-run every time; ~150 ms for mise's 180 MB), which is why mise comes from Homebrew.
+  Every Nix binary pays a one-time check after an update.
+- Shell-init caches can't use mtimes for Nix tools (store files are dated 1970); use
+  `source_cached_init` in `shell/utils.sh`, which keys on the resolved path.
+
+## mise
+
+- Config holds version *prefixes* (`node = "24"`); `mise.lock` pins exact versions
+  for macOS and Linux. `update` runs `mise install --locked`; `upgrade` runs
+  `mise upgrade` + `mise lock --global`. Bump a major line by editing the prefix.
+- Exact pins are needed where a prefix can't resolve: `rust` (rustup toolchains) and
+  `npm:eslint` (every 9.x is marked deprecated on npm).
+- Run mise commands from `$HOME` (or with `-C ~`) so a project's `mise.toml` doesn't
+  change what gets locked. CI checks the lock is in sync (`mise lock --global --dry-run`).
+- Shims are on PATH for every shell; interactive shells also `mise activate`, which
+  `dotfiles.zsh` does *last* — its hooks fire on every `cd`, and modules `cd` while
+  loading.

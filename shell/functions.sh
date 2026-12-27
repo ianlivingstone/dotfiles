@@ -96,7 +96,7 @@ dotfiles_status() {
     echo "🛠️  Development Environment:"
 
     # Core System Tools - consolidated check
-    local core_tools=(git zsh stow brew just jq rg luarocks gpg duckdb)
+    local core_tools=(git zsh stow brew mise just jq rg luarocks gpg)
     local missing_tools=()
 
     for tool in "${core_tools[@]}"; do
@@ -114,132 +114,20 @@ dotfiles_status() {
         done
     fi
 
-    # Programming Languages
-    # Check if NVM is available - load it first if installed
-    local nvm_loaded=false
-    local nvm_dir="$HOME/.config/nvm"
-    if command -v nvm &>/dev/null; then
-        nvm_loaded=true
-    elif [[ -s "$nvm_dir" ]]; then
-        # Load NVM to check its status
-        export NVM_DIR="$nvm_dir"
-        source "$NVM_DIR/nvm.sh" &>/dev/null
-        nvm_loaded=true
-    fi
-
-    if [[ "$nvm_loaded" == "true" ]]; then
-        local node_version=$(node --version 2>/dev/null || echo "none")
-        local nvm_version=$(nvm --version 2>/dev/null || echo "unknown")
-        local default_version=$(cat "$NVM_DIR/alias/default" 2>/dev/null || echo "none")
-        echo "   ✅ Node.js: $node_version (via NVM $nvm_version)"
-        echo "       └── Default: $default_version"
-    else
-        echo "   ❌ NVM: Not installed"
-    fi
-
-    # Check if GVM is available (should be loaded by languages.sh module)
-    if command -v gvm &>/dev/null && [[ -n "$GVM_ROOT" ]]; then
-        local go_version=$(go version 2>/dev/null | awk '{print $3}' || echo "none")
-        local gvm_version=$(gvm version 2>/dev/null | head -1 || echo "unknown")
-        local default_version=$(grep "gvm_go_name" "$GVM_ROOT/environments/default" 2>/dev/null | cut -d'"' -f2 || echo "none")
-        echo "   ✅ Go: $go_version (via GVM $gvm_version)"
-        echo "       └── Default: $default_version"
-    elif command -v go &>/dev/null; then
-        local go_version=$(go version 2>/dev/null | awk '{print $3}')
-        echo "   ✅ Go: $go_version (system)"
-    else
-        echo "   ❌ Go: Not available"
-    fi
-
-    # Go language server
-    if command -v gopls &>/dev/null; then
-        local gopls_version=$(gopls version 2>/dev/null | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-        if [[ -n "$gopls_version" ]]; then
-            echo "   ✅ gopls: $gopls_version"
+    # Language runtimes and their tools (mise; pinned by mise.lock)
+    if command -v mise &>/dev/null; then
+        local runtimes
+        runtimes=$(cd "$HOME" && mise ls --global --json 2>/dev/null | jq -r '
+            to_entries[] | .key as $tool | .value[] | select(.active)
+            | "\(if .installed then "✅" else "❌" end) \($tool): \(.version)\(if .installed then "" else " (missing: run ./dotfiles.sh update)" end)"')
+        if [[ -n "$runtimes" ]]; then
+            echo "   Runtimes (mise):"
+            echo "$runtimes" | sed 's/^/     /'
         else
-            echo "   ✅ gopls: installed"
+            echo "   ⚠️  mise: no runtimes configured (see mise/.config/mise/config.toml)"
         fi
     else
-        echo "   ❌ gopls: Not installed"
-    fi
-
-    if command -v cargo &>/dev/null; then
-        local rust_version=$(rustc --version 2>/dev/null | awk '{print $2}')
-        echo "   ✅ Rust: $rust_version"
-    else
-        echo "   ❌ Rust: Not available"
-    fi
-
-    # Python & uv
-    if command -v uv &>/dev/null; then
-        local uv_version=$(uv --version 2>/dev/null | awk '{print $2}' || echo "unknown")
-        echo "   ✅ uv: $uv_version"
-
-        # Check active Python and its source
-        if command -v python3 &>/dev/null; then
-            local python_version=$(python3 --version 2>/dev/null | awk '{print $2}')
-            local python_path=$(which python3 2>/dev/null)
-            local uv_pythons=$(uv python list 2>/dev/null | grep -c "cpython-" || echo "0")
-
-            # Get required Python version from versions.config
-            local required_python=$(get_version_requirement "python" 2>/dev/null || echo "3.11")
-
-            # Determine Python source
-            local python_source="system"
-            if [[ "$python_path" == *"/.local/share/uv/python/"* ]]; then
-                python_source="uv-managed"
-            fi
-
-            # Check if version meets requirement
-            local major_version=${python_version%%.*}
-            local minor_version=${python_version#*.}
-            minor_version=${minor_version%%.*}
-            local required_minor=${required_python#*.}
-            required_minor=${required_minor%%.*}
-
-            local version_ok=true
-            if [[ $major_version -lt 3 ]] || [[ $major_version -eq 3 && $minor_version -lt $required_minor ]]; then
-                version_ok=false
-            fi
-
-            # Display status with appropriate icon and message
-            if [[ "$version_ok" == "true" ]]; then
-                echo "   ✅ Python: $python_version ($python_source)"
-            else
-                echo "   ⚠️  Python: $python_version ($python_source) - requires $required_python+"
-            fi
-
-            # Show path for clarity
-            echo "       └── Active: $python_path"
-        else
-            local uv_pythons=$(uv python list 2>/dev/null | grep -c "cpython-" || echo "0")
-            if [[ $uv_pythons -gt 0 ]]; then
-                echo "   ⚠️  Python: Not in PATH ($uv_pythons uv-managed versions available)"
-            else
-                echo "   ❌ Python: Not available"
-            fi
-        fi
-    else
-        echo "   ❌ uv: Not installed"
-        if command -v python3 &>/dev/null; then
-            local python_version=$(python3 --version 2>/dev/null | awk '{print $2}')
-            local required_python=$(get_version_requirement "python" 2>/dev/null || echo "3.11")
-
-            # Check version requirement
-            local major_version=${python_version%%.*}
-            local minor_version=${python_version#*.}
-            minor_version=${minor_version%%.*}
-            local required_minor=${required_python#*.}
-            required_minor=${required_minor%%.*}
-
-            if [[ $major_version -lt 3 ]] || [[ $major_version -eq 3 && $minor_version -lt $required_minor ]]; then
-                echo "   ⚠️  Python: $python_version (system) - requires $required_python+"
-            else
-                echo "   ✅ Python: $python_version (system)"
-            fi
-        else
-            echo "   ❌ Python: Not available"
-        fi
+        echo "   ❌ mise: Not installed (it's in the Brewfile)"
     fi
 
     # Editor and Tools
@@ -596,6 +484,7 @@ EOF
     if [[ "$what" == "dotfiles" || "$what" == "all" ]]; then
         rm -f "$cache_home/dotfiles/brew_shellenv.zsh" \
               "$cache_home/dotfiles/starship_init.zsh" \
+              "$cache_home/dotfiles/direnv_init.zsh" \
               "$cache_home/dotfiles/security_check.stamp"
         echo "🧹 Cleared dotfiles caches (brew shellenv, starship init, security stamp)"
     fi
@@ -641,15 +530,6 @@ validate_tool_versions() {
                 "git")
                     current_version=$(git --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
                     ;;
-                "node")
-                    current_version=$(node --version 2>/dev/null)
-                    ;;
-                "go")
-                    current_version=$(go version 2>/dev/null | grep -o 'go[0-9]\+\.[0-9]\+\.[0-9]\+')
-                    ;;
-                "gopls")
-                    current_version=$(gopls version 2>/dev/null | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
                 "zsh")
                     current_version=$(zsh --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
                     ;;
@@ -661,9 +541,6 @@ validate_tool_versions() {
                     ;;
                 "just")
                     current_version=$(just --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "duckdb")
-                    current_version=$(duckdb --version 2>/dev/null | awk '{print $1}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
                     ;;
                 "nvim")
                     current_version=$(nvim --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
@@ -685,24 +562,6 @@ validate_tool_versions() {
                     ;;
                 "gpg")
                     current_version=$(gpg --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "nvm")
-                    current_version=$(nvm --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "gvm")
-                    current_version=$(gvm version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "rustup")
-                    current_version=$(rustup --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "uv")
-                    current_version=$(uv --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "python")
-                    # Check python3 version
-                    if command -v python3 &>/dev/null; then
-                        current_version=$(python3 --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    fi
                     ;;
             esac
 

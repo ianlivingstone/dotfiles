@@ -16,7 +16,12 @@
       "Bash(bash nix/checks/:*)",
       "Bash(nix flake check:*)",
       "Bash(nix flake show:*)",
-      "Bash(nix flake metadata:*)"
+      "Bash(nix flake metadata:*)",
+      "Bash(mise ls:*)",
+      "Bash(mise current:*)",
+      "Bash(mise doctor:*)",
+      "Bash(mise which:*)",
+      "Bash(mise where:*)"
     ],
     "deny": [
       "Bash(git add:*)",

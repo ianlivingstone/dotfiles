@@ -1,0 +1,29 @@
+# Language runtimes and their tools, managed by mise (see CLAUDE.md for ownership).
+#
+# Versions here are prefixes ("24" = the Node 24 line); mise.lock pins the exact
+# versions. `./dotfiles.sh update` installs what the lock says; `upgrade` moves
+# within these lines and rewrites the lock. Change a prefix to move a major line.
+#
+# Stowed by folding: ~/.config/mise is a symlink into the repo, so mise writes
+# mise.lock and locks/ here, where they're committed.
+
+[tools]
+node = "24"
+go = "1.26"
+python = "3.14"
+rust = "1.101.0"   # exact: rustup toolchains can't be resolved from a prefix
+uv = "0.11"
+duckdb = "2.0"     # nixpkgs lags a major version, so it lives here
+"go:golang.org/x/tools/gopls" = "0.22"
+"npm:@biomejs/biome" = "2"
+"npm:@typespec/compiler" = "1"
+"npm:eslint" = "9.39.2"   # exact: every 9.x is marked deprecated, so a prefix won't resolve
+"npm:nodemon" = "3"
+"npm:npm-check-updates" = "19"
+"npm:prettier" = "3"
+"npm:typescript" = "5"
+
+[settings]
+lockfile = true
+# Let projects pin versions with the files they already have.
+idiomatic_version_file_enable_tools = ["node", "python", "go"]

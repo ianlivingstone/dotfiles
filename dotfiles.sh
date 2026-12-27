@@ -14,9 +14,6 @@ source "$DOTFILES_DIR/shell/utils.sh"
 # XDG Base Directory - use centralized function
 XDG_CONFIG_DIR="$(get_xdg_config_dir)"
 
-# NVM lives in XDG config (matches shell/nvm.sh), not nvm's default ~/.nvm
-export NVM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
-
 # Read packages from config file
 PACKAGES=()
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -68,9 +65,7 @@ show_help() {
 }
 
 check_dependencies() {
-    local auto_install="${1:-false}"
     local missing_deps=()
-    local installable_deps=()
 
     # Check for required tools
     if ! command -v stow &> /dev/null; then
@@ -109,8 +104,8 @@ check_dependencies() {
         missing_deps+=("just")
     fi
 
-    if ! command -v duckdb &> /dev/null; then
-        missing_deps+=("duckdb")
+    if ! command -v mise &> /dev/null; then
+        missing_deps+=("mise")
     fi
 
     if ! command -v nvim &> /dev/null; then
@@ -145,61 +140,12 @@ check_dependencies() {
         missing_deps+=("claude")
     fi
 
-    # Note: Python is managed by uv (checked in shell/uv.sh module)
-
-    # Check for Go tools (can be auto-installed)
-    if ! command -v gopls &> /dev/null; then
-        if [[ "$auto_install" == "true" ]] && command -v go &> /dev/null; then
-            installable_deps+=("gopls")
-        else
-            missing_deps+=("gopls")
-        fi
-    fi
-
-    # Check for development environment managers
-    if ! command -v nvm &> /dev/null && [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
-        missing_deps+=("nvm")
-    fi
-
-    if ! command -v gvm &> /dev/null && [[ ! -s "$HOME/.gvm/scripts/gvm" ]]; then
-        missing_deps+=("gvm")
-    fi
-
-    # rustup is keg-only in Homebrew, so it may not be linked onto PATH
-    if ! command -v rustup &> /dev/null && [[ ! -x "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/rustup/bin/rustup" ]]; then
-        missing_deps+=("rustup")
-    fi
-
-    # Check for uv (managed by Homebrew — see Brewfile; installed by install/update)
-    if ! command -v uv &> /dev/null; then
-        missing_deps+=("uv")
-    fi
+    # Language runtimes (node, go, python, rust, ...) are installed by mise in
+    # update_environment, after this check, so they aren't checked here.
 
     # Check for security tools
     if ! command -v gpg &> /dev/null; then
         missing_deps+=("gpg")
-    fi
-
-    # Auto-install if requested
-    if [[ "$auto_install" == "true" ]] && [[ ${#installable_deps[@]} -gt 0 ]]; then
-        echo -e "${BLUE}📦 Auto-installing missing dependencies...${NC}"
-        echo ""
-
-        for dep in "${installable_deps[@]}"; do
-            case "$dep" in
-                gopls)
-                    echo -e "${YELLOW}⚠️  gopls not found, installing...${NC}"
-                    if go install golang.org/x/tools/gopls@latest; then
-                        echo -e "${GREEN}✅ gopls installed successfully!${NC}"
-                    else
-                        echo -e "${RED}❌ Failed to install gopls${NC}"
-                        missing_deps+=("gopls")
-                    fi
-                    ;;
-            esac
-        done
-
-        echo ""
     fi
 
     # Check for containerization tools
@@ -229,7 +175,7 @@ check_dependencies() {
         local brew_missing=()
         for dep in "${missing_deps[@]}"; do
             case $dep in
-                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|shellcheck|uv|gpg|docker|cmake|claude|rustup)
+                stow|starship|git|zsh|luarocks|rg|jq|just|mise|nvim|tmux|tig|tree-sitter|gh|shellcheck|gpg|docker|cmake|claude)
                     brew_missing+=("$dep")
                     ;;
                 "docker-upgrade")
@@ -237,15 +183,6 @@ check_dependencies() {
                     ;;
                 "brew")
                     echo -e "  ${RED}•${NC} Homebrew: /bin/bash -c \"\$($SECURE_CURL -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
-                    ;;
-                "gopls")
-                    echo -e "  ${RED}•${NC} gopls: go install golang.org/x/tools/gopls@latest"
-                    ;;
-                "nvm")
-                    echo -e "  ${RED}•${NC} NVM: mkdir -p \"$NVM_DIR\" && curl --proto '=https' --tlsv1.2 -o- -sSfL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | NVM_DIR=\"$NVM_DIR\" PROFILE=/dev/null bash"
-                    ;;
-                "gvm")
-                    echo -e "  ${RED}•${NC} GVM: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/moovweb/gvm/master/binscripts/gvm-installer | bash"
                     ;;
             esac
         done
@@ -259,11 +196,6 @@ check_dependencies() {
         echo -e "${YELLOW}Install missing dependencies and try again.${NC}"
         exit 1
     fi
-
-    # Additional setup instructions
-    echo -e "${BLUE}💡 After installing dependencies, recommended setup:${NC}"
-    echo -e "  ${BLUE}•${NC} Install Node.js: nvm install --lts && nvm use --lts"
-    echo ""
 }
 
 install_brew_packages() {
@@ -1004,17 +936,7 @@ show_status() {
     export XDG_CONFIG_DIR="$(get_xdg_config_dir)"
     export SHELL_DIR="$DOTFILES_DIR/shell"
 
-    # Load NVM if not already available and cache the result
-    if [[ "${DOTFILES_NVM_LOADED:-}" != "1" ]]; then
-        if command -v nvm &>/dev/null; then
-            export DOTFILES_NVM_LOADED=1
-        elif [[ -s "$NVM_DIR/nvm.sh" ]]; then
-            source "$NVM_DIR/nvm.sh" &>/dev/null
-            export DOTFILES_NVM_LOADED=1
-        fi
-    fi
-
-    # Load language modules to ensure correct PATH setup (especially for uv-managed Python)
+    # Load language modules so status sees the same PATH as a shell (mise shims)
     if [[ -f "$DOTFILES_DIR/shell/languages.sh" ]]; then
         source "$DOTFILES_DIR/shell/languages.sh" &>/dev/null || true
     fi
@@ -1039,224 +961,19 @@ show_status() {
 update_environment() {
     echo -e "${GREEN}🔄 Updating Development Environment...${NC}"
 
-    # Set update mode for modules to install global packages
-    export DOTFILES_UPDATE_MODE=1
-
     # Check and install brew-based tools
     echo -e "${BLUE}🍺 Checking Homebrew tools...${NC}"
 
     # Install anything declared in the Brewfile that's missing.
     install_brew_packages
 
-    # Check for just
-    local JUST_VERSION=$(get_version_requirement "just")
-    if [[ -n "$JUST_VERSION" ]]; then
-        if ! command -v just &> /dev/null; then
-            echo -e "${YELLOW}⚠️  just not found, installing...${NC}"
-            if command -v brew &> /dev/null; then
-                brew install just
-                echo -e "${GREEN}✅ just installed successfully!${NC}"
-            else
-                echo -e "${RED}❌ Homebrew not found. Cannot install just.${NC}"
-            fi
-        else
-            local installed_just_version=$(just --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-            echo -e "${GREEN}✅ just $installed_just_version is already installed${NC}"
-
-            # Check if upgrade is available
-            local brew_outdated=$(brew outdated just 2>/dev/null)
-            if [[ -n "$brew_outdated" ]]; then
-                echo -e "${BLUE}📦 Upgrading just...${NC}"
-                brew upgrade just
-                echo -e "${GREEN}✅ just upgraded successfully!${NC}"
-            fi
-        fi
-    fi
-
-    # Check for duckdb
-    local DUCKDB_VERSION=$(get_version_requirement "duckdb")
-    if [[ -n "$DUCKDB_VERSION" ]]; then
-        if ! command -v duckdb &> /dev/null; then
-            echo -e "${YELLOW}⚠️  duckdb not found, installing...${NC}"
-            if command -v brew &> /dev/null; then
-                brew install duckdb
-                echo -e "${GREEN}✅ duckdb installed successfully!${NC}"
-            else
-                echo -e "${RED}❌ Homebrew not found. Cannot install duckdb.${NC}"
-            fi
-        else
-            local installed_duckdb_version=$(duckdb --version 2>/dev/null | awk '{print $1}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-            echo -e "${GREEN}✅ duckdb $installed_duckdb_version is already installed${NC}"
-
-            # Check if upgrade is available
-            local brew_outdated=$(brew outdated duckdb 2>/dev/null)
-            if [[ -n "$brew_outdated" ]]; then
-                echo -e "${BLUE}📦 Upgrading duckdb...${NC}"
-                brew upgrade duckdb
-                echo -e "${GREEN}✅ duckdb upgraded successfully!${NC}"
-            fi
-        fi
-    fi
-
-    echo ""
-
-    # Update Node.js via NVM
-    local NODE_VERSION=$(get_version_requirement "node")
-    if [[ -n "$NODE_VERSION" ]]; then
-        # Ensure NVM is loaded
-        if [[ -s "$NVM_DIR/nvm.sh" ]]; then
-            source "$NVM_DIR/nvm.sh"
-
-            echo -e "${BLUE}📦 Installing Node.js $NODE_VERSION...${NC}"
-            nvm install "$NODE_VERSION"
-
-            echo -e "${BLUE}🔧 Setting Node.js $NODE_VERSION as default...${NC}"
-            nvm alias default "$NODE_VERSION"
-
-            # Install global npm packages
-            echo -e "${BLUE}📦 Installing global npm packages...${NC}"
-            if [[ -f "$DOTFILES_DIR/npm-globals/package.json" ]]; then
-                # Load utility functions for npm globals installation
-                source "$DOTFILES_DIR/shell/utils.sh"
-                install_npm_globals "$DOTFILES_DIR/npm-globals/package.json"
-            fi
-
-            echo -e "${GREEN}✅ Node.js environment updated!${NC}"
-        else
-            echo -e "${RED}❌ NVM not found. Please install NVM first.${NC}"
-        fi
+    # Language runtimes and their tools: install exactly what mise.lock pins.
+    echo -e "${BLUE}📦 Installing language runtimes (mise)...${NC}"
+    if command -v mise &> /dev/null; then
+        (cd "$HOME" && mise install --locked --yes)
     else
-        echo -e "${YELLOW}⚠️  Node.js version not specified in versions.config${NC}"
-    fi
-
-    echo ""
-
-    # Update Go via GVM
-    local GO_VERSION=$(get_version_requirement "go")
-    if [[ -n "$GO_VERSION" ]]; then
-        # Check if GVM is available
-        if [[ -s "$HOME/.gvm/scripts/gvm" ]]; then
-            # Temporarily disable strict mode for GVM compatibility
-            local saved_errexit="" saved_nounset="" saved_pipefail=""
-            [[ $- == *e* ]] && saved_errexit="e"
-            [[ $- == *u* ]] && saved_nounset="u"
-            [[ $- == *o* ]] && saved_pipefail="o pipefail"
-            set +euo pipefail
-            trap - ERR
-
-            # Source GVM once at the beginning to set up all functions and environment
-            source "$HOME/.gvm/scripts/gvm"
-
-            echo -e "${BLUE}📦 Installing Go $GO_VERSION...${NC}"
-            if gvm install "$GO_VERSION" --binary || gvm list | grep -q "$GO_VERSION"; then
-                # Check if version is already the default
-                if gvm list | grep -q "=> $GO_VERSION"; then
-                    echo -e "${GREEN}✅ Go $GO_VERSION is already active and set as default${NC}"
-                else
-                    echo -e "${BLUE}🔧 Setting Go $GO_VERSION as default...${NC}"
-                    if gvm use "$GO_VERSION" --default; then
-                        echo -e "${GREEN}✅ Go environment updated!${NC}"
-                    else
-                        echo -e "${RED}❌ Failed to set Go $GO_VERSION as default${NC}"
-                        # Restore strict mode and error trap before returning
-                        [[ -n "$saved_errexit" ]] && set -e
-                        [[ -n "$saved_nounset" ]] && set -u
-                        [[ -n "$saved_pipefail" ]] && set -o pipefail
-                        trap 'echo "❌ Installation failed at line $LINENO" >&2; exit 1' ERR
-                        return 1
-                    fi
-                fi
-            else
-                echo -e "${RED}❌ Failed to install Go $GO_VERSION${NC}"
-                # Restore strict mode and error trap before returning
-                [[ -n "$saved_errexit" ]] && set -e
-                [[ -n "$saved_nounset" ]] && set -u
-                [[ -n "$saved_pipefail" ]] && set -o pipefail
-                trap 'echo "❌ Installation failed at line $LINENO: $BASH_COMMAND" >&2; exit 1' ERR
-                return 1
-            fi
-
-            # Restore strict mode and error trap
-            [[ -n "$saved_errexit" ]] && set -e
-            [[ -n "$saved_nounset" ]] && set -u
-            [[ -n "$saved_pipefail" ]] && set -o pipefail
-            trap 'echo "❌ Installation failed at line $LINENO: $BASH_COMMAND" >&2; exit 1' ERR
-        else
-            echo -e "${RED}❌ GVM not found. Please install GVM first.${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️  Go version not specified in versions.config${NC}"
-    fi
-
-    echo ""
-
-    # Update/Install gopls (Go language server)
-    local GOPLS_VERSION=$(get_version_requirement "gopls")
-    if [[ -n "$GOPLS_VERSION" ]]; then
-        if command -v go &> /dev/null; then
-            if command -v gopls &> /dev/null; then
-                local installed_gopls_version=$(gopls version 2>/dev/null | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1 | sed 's/v//')
-                echo -e "${GREEN}✅ gopls $installed_gopls_version is already installed${NC}"
-                echo -e "${BLUE}📦 Updating gopls to latest version...${NC}"
-                go install golang.org/x/tools/gopls@latest
-                echo -e "${GREEN}✅ gopls updated successfully!${NC}"
-            else
-                echo -e "${YELLOW}⚠️  gopls not found, installing...${NC}"
-                go install golang.org/x/tools/gopls@latest
-                echo -e "${GREEN}✅ gopls installed successfully!${NC}"
-            fi
-        else
-            echo -e "${RED}❌ Go not found. Cannot install gopls.${NC}"
-            echo -e "${BLUE}💡 Install Go first using: ./dotfiles.sh update${NC}"
-        fi
-    fi
-
-    echo ""
-
-    # Update/Install uv
-    local UV_VERSION=$(get_version_requirement "uv")
-    if [[ -n "$UV_VERSION" ]]; then
-        if command -v uv &> /dev/null; then
-            local installed_uv_version=$(uv --version 2>/dev/null | awk '{print $2}' || echo "unknown")
-            if [[ "$installed_uv_version" != "unknown" ]]; then
-                echo -e "${BLUE}📦 uv $installed_uv_version is already installed${NC}"
-                echo -e "${BLUE}💡 To update uv, run: brew upgrade uv${NC}"
-            fi
-        else
-            echo -e "${YELLOW}⚠️  uv not found${NC}"
-            echo -e "${BLUE}💡 Install with: brew install uv  (or ./dotfiles.sh update)${NC}"
-        fi
-    fi
-
-    echo ""
-
-    # Update/Install Python via uv
-    local PYTHON_VERSION=$(get_version_requirement "python")
-    if [[ -n "$PYTHON_VERSION" ]]; then
-        if command -v uv &> /dev/null; then
-            echo -e "${BLUE}📦 Checking Python $PYTHON_VERSION via uv...${NC}"
-
-            # Check if Python version is already installed via uv
-            if uv python list 2>/dev/null | grep -q "cpython-$PYTHON_VERSION"; then
-                echo -e "${GREEN}✅ Python $PYTHON_VERSION is already installed via uv${NC}"
-            else
-                echo -e "${BLUE}📦 Installing Python $PYTHON_VERSION via uv...${NC}"
-                if uv python install "$PYTHON_VERSION"; then
-                    echo -e "${GREEN}✅ Python $PYTHON_VERSION installed successfully!${NC}"
-                else
-                    echo -e "${RED}❌ Failed to install Python $PYTHON_VERSION${NC}"
-                fi
-            fi
-
-            # Show all installed Python versions
-            echo -e "${BLUE}📋 Installed Python versions:${NC}"
-            uv python list 2>/dev/null || echo "  No Python versions found"
-        else
-            echo -e "${RED}❌ uv not found. Cannot manage Python versions.${NC}"
-            echo -e "${BLUE}💡 Install uv first: brew install uv  (or ./dotfiles.sh update)${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️  Python version not specified in versions.config${NC}"
+        echo -e "${RED}❌ mise not found (it's in the Brewfile)${NC}"
+        return 1
     fi
 
     echo ""
@@ -1297,9 +1014,6 @@ update_environment() {
     fi
 
     echo ""
-
-    # Clean up update mode
-    unset DOTFILES_UPDATE_MODE
 }
 
 # Record a tool:version pin in versions.config (replace existing line or append).
@@ -1341,73 +1055,21 @@ upgrade_environment() {
     fi
     echo ""
 
-    # --- Rust toolchains ---
-    if command -v rustup &> /dev/null; then
-        echo -e "${BLUE}🦀 Updating Rust toolchains...${NC}"
-        rustup update
-    fi
-    echo ""
-
-    # --- Node: latest LTS via nvm ---
-    if [[ -s "$NVM_DIR/nvm.sh" ]]; then
-        echo -e "${BLUE}📦 Node: installing latest LTS...${NC}"
-        source "$NVM_DIR/nvm.sh"
-        if nvm install --lts; then
-            nvm alias default 'lts/*' >/dev/null 2>&1
-            set_version_pin node "$(nvm version 'lts/*' 2>/dev/null)"   # e.g. v22.11.0
-        fi
-    fi
-    echo ""
-
-    # --- Go: latest stable via gvm ---
-    if [[ -s "$HOME/.gvm/scripts/gvm" ]]; then
-        echo -e "${BLUE}📦 Go: installing latest stable...${NC}"
-        source "$HOME/.gvm/scripts/gvm"
-        local go_latest
-        # Filter pre-release/release.* LINES first, then extract — otherwise a regex
-        # like go1.27rc1 gets truncated to go1.27 (a nonexistent release) and slips past.
-        go_latest="$(gvm listall 2>/dev/null | grep -vE 'beta|rc|release\.' | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -V | tail -1)"
-        if [[ -n "$go_latest" ]] && gvm install "$go_latest" --binary; then
-            gvm use "$go_latest" --default >/dev/null 2>&1
-            set_version_pin go "$go_latest"
-        else
-            echo -e "  ${YELLOW}⚠️  Could not determine/install latest Go${NC}"
-        fi
-    fi
-    echo ""
-
-    # --- gopls: latest (tracks the Go toolchain) ---
-    if command -v go &> /dev/null; then
-        echo -e "${BLUE}📦 gopls: installing latest...${NC}"
-        if go install golang.org/x/tools/gopls@latest; then
-            set_version_pin gopls "$(gopls version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/v//')"
-        fi
-    fi
-    echo ""
-
-    # --- Python: latest stable minor via uv (+ record uv's own version) ---
-    if command -v uv &> /dev/null; then
-        echo -e "${BLUE}🐍 Python: installing latest stable via uv...${NC}"
-        local py_latest
-        # Only stable cpython: a release is "cpython-3.14.6-" (trailing dash), whereas
-        # pre-releases are "cpython-3.15.0b3-" and variants are "cpython-3.14.6+freethreaded".
-        # Requiring the dash right after the patch number excludes both.
-        py_latest="$(uv python list 2>/dev/null | grep -oE 'cpython-3\.[0-9]+\.[0-9]+-' | grep -oE '3\.[0-9]+' | sort -V -u | tail -1)"
-        if [[ -n "$py_latest" ]] && uv python install "$py_latest"; then
-            set_version_pin python "$py_latest"
-        fi
-        set_version_pin uv "$(uv --version 2>/dev/null | awk '{print $2}')"
+    # --- Language runtimes: newest within each line in mise's config, then relock ---
+    if command -v mise &> /dev/null; then
+        echo -e "${BLUE}📦 mise: upgrading runtimes and rewriting mise.lock...${NC}"
+        (cd "$HOME" && mise upgrade --yes && mise lock --global)
     fi
     echo ""
 
     # --- Homebrew tool floors: record the now-installed versions ---
     echo -e "${BLUE}📌 Recording installed Homebrew tool versions...${NC}"
     local t ver
-    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb gh delta cmake claude rustup; do
+    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg gh delta cmake claude; do
         grep -qE "^${t}:" "$DOTFILES_DIR/versions.config" 2>/dev/null || continue
         command -v "$t" &> /dev/null || continue
         case "$t" in
-            just|duckdb) ver="$($t --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" ;;
+            just)        ver="$($t --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" ;;
             tmux)        ver="$(tmux -V 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
             brew)        ver="$(brew --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
             nvim)        ver="$(nvim --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
@@ -1430,7 +1092,7 @@ upgrade_environment() {
     trap 'echo "❌ Installation failed at line $LINENO" >&2; exit 1' ERR
 
     echo -e "${GREEN}✅ Upgrade complete.${NC}"
-    echo -e "${BLUE}💡 Review the new pins before committing:${NC} git diff versions.config nvim/lazy-lock.json"
+    echo -e "${BLUE}💡 Review the new pins before committing:${NC} git diff versions.config nvim/lazy-lock.json mise/"
 }
 
 # Flags may appear anywhere; strip them before dispatching on the command.
@@ -1458,8 +1120,7 @@ case "${1:-help}" in
         echo ""
         # Install brew packages first so the dependency check below passes.
         install_brew_packages
-        # Enable auto-install for reinstall to avoid blocking on gopls/uv
-        check_dependencies true
+        check_dependencies
         if [[ $? -ne 0 ]]; then
             exit 1
         fi

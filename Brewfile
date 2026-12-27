@@ -1,52 +1,11 @@
-# Homebrew dependencies for this dotfiles setup.
+# Homebrew packages that aren't from Nix. nix-darwin owns this list now (homebrew.*
+# in nix/darwin.nix) and installs it on `darwin-rebuild switch`. This file only exists
+# because `./dotfiles.sh install|update` still run `brew bundle`; it goes away when
+# dotfiles.sh switches to darwin-rebuild (migration plan, Phase 3). Keep the two in sync.
 #
-# Installed automatically by:  ./dotfiles.sh install / reinstall / update
-# Ad-hoc:                      brew bundle --file=Brewfile  (idempotent — skips what's present)
-#
-# This is the source of truth for brew packages.
+# CLI tools: nix/packages.nix. Language runtimes: mise/.config/mise/config.toml.
 
-# Core
-brew "stow"          # symlink manager for the dotfiles
-brew "git"
-brew "zsh"
-brew "gnupg"         # GPG (commit signing)
+brew "mise"             # from Homebrew, not Nix: see nix/mise.nix
 
-# Shell / prompt / terminal
-brew "starship"      # prompt
-brew "tmux"
-
-# Editor + treesitter toolchain
-brew "neovim"
-brew "tree-sitter-cli"   # CLI nvim-treesitter (main branch) shells out to for `tree-sitter build`
-                         # NOTE: the bare `tree-sitter` formula is the library only — no CLI binary
-brew "luarocks"      # Neovim Lua rocks
-
-# Version control
-brew "tig"           # git TUI
-brew "gh"            # GitHub CLI
-
-# Languages / runtimes
-brew "uv"            # Python package/project manager (Python itself managed by uv)
-brew "cmake"         # C/C++ build system (native extensions, treesitter/plugin builds)
-brew "rustup"        # Rust toolchain manager; keg-only — shell/rust.sh adds its bin to PATH
-
-# CLI utilities
-brew "ripgrep"       # rg
-brew "jq"
-brew "just"
-brew "duckdb"
-brew "shellcheck"    # shell linting (Claude Code hooks + script validation)
-
-# AI tooling
-cask "claude-code"   # Claude Code CLI (`claude`)
-
-# Containers
-cask "docker-desktop"   # Docker Desktop — provides the engine, GUI, and the docker CLI
-
-# ------------------------------------------------------------------------------
-# Intentionally NOT managed here (installed/managed by other tooling):
-#   brew    - bootstrap; installs itself
-#   nvm     - Node version manager; custom XDG install + lazy-load (shell/nvm.sh)
-#   gvm     - Go version manager; no Homebrew formula (shell/gvm.sh)
-#   gopls   - installed via `go install` so it tracks the active Go toolchain
-# ------------------------------------------------------------------------------
+cask "claude-code"      # Claude Code CLI (`claude`)
+cask "docker-desktop"   # Docker Desktop: engine, GUI, and the docker CLI

@@ -17,27 +17,30 @@ to set up, and easy to share without leaking anything personal.
 
 ## 🚀 Quick start
 
-You need a GPG secret key first: commit signing is mandatory, and `install` stops
-without one (`brew install gnupg && gpg --full-generate-key`).
+You need [Homebrew](https://brew.sh), [Nix](https://determinate.systems/nix-installer/),
+and a GPG secret key: commit signing is mandatory, and `install` stops without one.
 
 ```bash
+curl --proto '=https' --tlsv1.2 -sSfL https://install.determinate.systems/nix | sh -s -- install
 git clone https://github.com/ianlivingstone/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
-./dotfiles.sh install     # installs Homebrew packages, links configs, sets up keys
+sudo nix run nix-darwin -- switch --flake .#default --impure   # CLI tools + casks
+./dotfiles.sh install     # links configs, installs runtimes, sets up keys
 exec zsh                  # restart your shell
 ```
 
-The installer checks your dependencies, installs everything in the [`Brewfile`](Brewfile),
-and walks you through choosing your Git identity, SSH keys, and GPG signing key for this
-machine. If a version manager it doesn't manage (nvm, gvm) is missing, it prints
-the exact command to install it.
+CLI tools (git, gpg, neovim, tmux, …) come from Nix via
+[nix-darwin](https://github.com/nix-darwin/nix-darwin) (`nix/packages.nix`); language
+runtimes from [mise](https://mise.jdx.dev); GUI apps are Homebrew casks declared in
+`nix/darwin.nix`. After changing anything under `nix/`, apply it with
+`sudo darwin-rebuild switch --flake .#default --impure` (undo: `--rollback`).
 
 ## 🛠️ Everyday commands
 
 ```bash
 ./dotfiles.sh status      # is everything installed and up to date?
-./dotfiles.sh update      # converge tools to PINNED versions (versions.config + Brewfile)
-./dotfiles.sh upgrade     # upgrade everything to LATEST + rewrite versions.config pins
+./dotfiles.sh update      # install exactly the pinned versions (Brewfile + mise.lock)
+./dotfiles.sh upgrade     # upgrade everything + rewrite the pins (mise.lock, versions.config)
 ./dotfiles.sh reinstall   # full uninstall + install (re-prompts for identity/keys)
 ./dotfiles.sh uninstall   # remove all symlinks
 ./dotfiles.sh help        # list commands
@@ -54,6 +57,17 @@ drop a package, `uninstall` *before* removing its line from `packages.config`.
 
 Shell helper: `clear-caches` (try `clear-caches --help`) clears shell/completion caches
 if a completion ever looks stale.
+
+## 🧰 Language runtimes
+
+Node, Go, Python, Rust, uv, duckdb, gopls, and the global npm tools come from
+[mise](https://mise.jdx.dev), configured in `mise/.config/mise/config.toml` and pinned
+exactly by `mise.lock` next to it.
+
+- Projects can pin their own versions with `mise.toml`, `.tool-versions`, `.nvmrc`,
+  `.node-version`, `.python-version`, or `.go-version`; mise switches on `cd`.
+- To move a whole line (say Node 24 → 26), change the prefix in `config.toml`, then
+  `./dotfiles.sh upgrade` and commit the config and `mise.lock`.
 
 ## ⌨️ Editor & terminal
 

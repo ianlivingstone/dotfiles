@@ -1,0 +1,10 @@
+# Loads nix-direnv (installed by Nix) so `use flake` in a project's .envrc gives a
+# cached Nix dev shell. Stable profile paths only (store paths change on every update):
+# nix-darwin on macOS, `nix profile` on Ubuntu.
+for nix_direnv in /run/current-system/sw/share/nix-direnv/direnvrc \
+                  "$HOME/.nix-profile/share/nix-direnv/direnvrc"; do
+    if [[ -f "$nix_direnv" ]]; then
+        source "$nix_direnv"
+        break
+    fi
+done

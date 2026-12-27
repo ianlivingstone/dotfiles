@@ -27,6 +27,13 @@ if (( ! $+commands[nix] )) && [[ -r /nix/var/nix/profiles/default/etc/profile.d/
     source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
 fi
 
+# nix-darwin's tools (nix/packages.nix). Its own /etc/zshrc integration is off
+# (nix/darwin.nix), so add the bin dir and zsh completions here, before compinit.
+if [[ -d /run/current-system/sw/bin ]]; then
+    add_to_path /run/current-system/sw/bin
+    fpath=(/run/current-system/sw/share/zsh/site-functions $fpath)
+fi
+
 # Homebrew environment — cache `brew shellenv` output instead of forking brew on
 # every shell. Regenerate only when the brew binary is newer than the cache.
 local brew_bin=""

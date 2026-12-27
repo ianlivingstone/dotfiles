@@ -10,18 +10,19 @@ in `~/.config/shell/machine.env`, sourced from `languages.sh`. No personal data 
 ## Load order (`dotfiles.zsh`)
 
 1. `utils.sh` – helpers everything else uses (`add_to_path`, battery, key helpers).
-2. `core.sh` – XDG vars, `typeset -U PATH path`, Nix daemon profile, cached
-   `brew shellenv`, compinit.
+2. `core.sh` – XDG vars, `typeset -U PATH path`, Nix daemon profile, nix-darwin's
+   bin dir + completions, cached `brew shellenv`, compinit.
 3. `aliases.sh` – after core: `alias vim=$(which nvim)` resolves at load time.
-4. `languages.sh` – `rust.sh`, gvm, `machine.env`, nvm, `uv.sh` (mise replaces the
-   version managers in Phase 1).
+4. `languages.sh` – `mise.sh` (mise's shims on PATH), `direnv.sh`, `machine.env`.
 5. `functions.sh` – defines `fix_security_permissions`, `security_status`,
    `clear-caches`; must come before the security block and `prompt.sh`.
 6. `security.sh` + `validate_key_security` – warns only, never aborts startup.
 7. `agents.sh` – ssh-agent synchronously (loads keys listed in
    `~/.config/ssh/machine.config` from the Keychain); gpg-agent in the background, so
    the first signing op in a brand-new shell can race it.
-8. `prompt.sh` – last: starship, throttled security check, status line.
+8. `prompt.sh` – starship, throttled security check, status line.
+9. `activate_mise`, then `activate_direnv` – last, interactive only: their hooks fire
+   on every `cd` (mise's ~60 ms), including `cd`s the modules above make while loading.
 
 Not sourced at startup: `tmux.sh` (TPM, used by `dotfiles.sh`), `profile-startup.sh`
 (zprof report). `~/tmux.sh` sources `utils.sh` + `functions.sh` for the tmux status

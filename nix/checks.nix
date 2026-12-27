@@ -12,4 +12,5 @@ in
   shell = check "shell" [ pkgs.zsh pkgs.shellcheck ];
   stow = check "stow" [ pkgs.stow ];
   no-store-paths = check "no-store-paths" [ ];
+  owner-overlap = check "owner-overlap" [ ];
 }

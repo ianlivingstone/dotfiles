@@ -39,24 +39,8 @@ shell_status() {
     echo "🏠 $user_host $current_dir | $git_info$battery_info🕐 $current_time"
 }
 
-# Initialize starship prompt — cache `starship init zsh` instead of forking
-# starship on every shell. Regenerate only when the starship binary changes.
-if command -v starship >/dev/null 2>&1; then
-    local starship_bin="$(command -v starship)"
-    local starship_cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/starship_init.zsh"
-    if [[ ! -s "$starship_cache" || "$starship_bin" -nt "$starship_cache" ]]; then
-        mkdir -p "${starship_cache:h}" && chmod 700 "${starship_cache:h}"
-        # Write atomically (never source a partial init script) and as 0600 (umask 077)
-        # since this file is sourced at startup.
-        local starship_tmp="${starship_cache}.$$"
-        if ( umask 077; starship init zsh > "$starship_tmp" 2>/dev/null ) && [[ -s "$starship_tmp" ]]; then
-            mv -f "$starship_tmp" "$starship_cache"
-        else
-            rm -f "$starship_tmp"
-        fi
-    fi
-    [[ -s "$starship_cache" ]] && source "$starship_cache"
-fi
+# Initialize starship prompt (init script cached; see source_cached_init)
+(( $+commands[starship] )) && source_cached_init starship starship init zsh
 
 # Show status on new interactive shell
 if [[ $- == *i* ]]; then
