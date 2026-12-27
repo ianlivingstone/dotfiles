@@ -24,7 +24,6 @@ brew "luarocks"      # Neovim Lua rocks
 # Version control
 brew "tig"           # git TUI
 brew "gh"            # GitHub CLI
-brew "jj"            # Jujutsu VCS (configured in jj/ and shell/jj.sh)
 
 # Languages / runtimes
 brew "uv"            # Python package/project manager (Python itself managed by uv)

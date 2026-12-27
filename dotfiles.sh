@@ -133,10 +133,6 @@ check_dependencies() {
         missing_deps+=("gh")
     fi
 
-    if ! command -v jj &> /dev/null; then
-        missing_deps+=("jj")
-    fi
-
     if ! command -v shellcheck &> /dev/null; then
         missing_deps+=("shellcheck")
     fi
@@ -233,7 +229,7 @@ check_dependencies() {
         local brew_missing=()
         for dep in "${missing_deps[@]}"; do
             case $dep in
-                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|jj|shellcheck|uv|gpg|docker|cmake|claude|rustup)
+                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|shellcheck|uv|gpg|docker|cmake|claude|rustup)
                     brew_missing+=("$dep")
                     ;;
                 "docker-upgrade")
@@ -1407,7 +1403,7 @@ upgrade_environment() {
     # --- Homebrew tool floors: record the now-installed versions ---
     echo -e "${BLUE}📌 Recording installed Homebrew tool versions...${NC}"
     local t ver
-    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb jj gh delta cmake claude rustup; do
+    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb gh delta cmake claude rustup; do
         grep -qE "^${t}:" "$DOTFILES_DIR/versions.config" 2>/dev/null || continue
         command -v "$t" &> /dev/null || continue
         case "$t" in

@@ -38,8 +38,8 @@ Non-goals:
 
 | Concern | Owner | macOS | Ubuntu |
 |---|---|---|---|
-| General CLI tools (git, nvim, tmux, rg, jq, jj, gh, delta, just, duckdb, starship, stow, gnupg, shellcheck, direnv, mise) | Nix | nix-darwin `environment.systemPackages` | `nix profile` install of the flake's `buildEnv` |
-| Language runtimes + ecosystem tools (node, go, python, rust, gopls, npm globals, uv) | mise | `~/.config/mise/config.toml` (Stow package) | same |
+| General CLI tools (git, nvim, tmux, rg, jq, gh, delta, just, starship, stow, gnupg, shellcheck, direnv, mise) | Nix | nix-darwin `environment.systemPackages` | `nix profile` install of the flake's `buildEnv` |
+| Language runtimes + ecosystem tools (node, go, python, rust, gopls, npm globals, uv) + `duckdb` (nixpkgs lags a major version) | mise | `~/.config/mise/config.toml` (Stow package) | same |
 | Per-project versions (version files) | mise | project `mise.toml`, `.tool-versions`, `.nvmrc`, `.node-version`, `.python-version`, `.go-version` | same |
 | Per-project environments (Nix) | direnv + nix-direnv | project `flake.nix` + `.envrc` (`use flake`) | same |
 | Login shell (zsh) | OS | `/bin/zsh` (built in) | apt `zsh` |
@@ -185,12 +185,11 @@ Phases are ordered so each delivers value on its own and can be stopped after. P
 **Implementation Steps**:
 1. Install Determinate Nix locally (document in README)
 2. `flake.nix` with `forAllSystems` over `aarch64-darwin`, `x86_64-linux`, `aarch64-linux` (checks defined for every system so the Ubuntu CI job actually runs them)
-3. `nix/checks.nix`:
-   - `zsh-syntax` — `zsh -n` on `dotfiles.sh`, `shell/*.sh`, `zsh/**`, `tmux/tmux.sh` (all zsh; shellcheck does not support zsh)
-   - `shellcheck` — only the bash scripts (`claude-code/commands/*.sh`; detected by shebang, not by extension)
-   - `stow` — `stow --no -v` for every `packages.config` entry into a temp `$HOME`; fails on conflicts or missing dirs
+3. `nix/checks.nix` wraps scripts in `nix/checks/` (each also runs without Nix: `bash nix/checks/<name>.sh .`):
+   - `shell` — every `*.sh`/`*.zsh`/`.zprofile`: `zsh -n` for zsh files; `bash -n` + `shellcheck -e SC2155` for bash files (detected by shebang; shellcheck can't parse zsh)
+   - `stow` — `stow --no` for every `packages.config` entry into a temp `$HOME`; fails on conflicts or missing dirs
    - `no-store-paths` — fail if any Stow package contains `/nix/store`
-   - `owner-overlap` — (from Phase 1) fail if a tool appears in both `nix/packages.nix` and `mise/config.toml`
+   - `owner-overlap` — (Phase 1) fail if a tool appears in both `nix/packages.nix` and `mise/config.toml`
 4. `.github/workflows/ci.yml` on PR: `ubuntu-latest` runs `nix flake check`; actions pinned by commit SHA
 
 **Expected Benefits**:
@@ -202,10 +201,10 @@ Phases are ordered so each delivers value on its own and can be stopped after. P
 **Impact**: Medium
 
 **Implementation Steps**:
-1. `shell/core.sh`: guard the `brew shellenv` block to macOS and make it *append* `/opt/homebrew/bin` after Nix/mise rather than prepend
+1. `shell/core.sh`: after `brew shellenv`, move Homebrew's dirs to just ahead of the first system dir (not the end — that would let Apple's `/usr/bin/git` win), giving mise → Nix → Homebrew → system
 2. `shell/core.sh`: if `nix` isn't on `PATH`, source `/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh` (Ubuntu zsh doesn't read `/etc/profile.d`)
-3. Replace `stat -f` with a `file_mtime`/`file_mode` helper in `shell/utils.sh` that handles BSD and GNU `stat`
-4. `dotfiles.sh`: `DOTFILES_OS="$(uname -s)"`; add `--non-interactive` flag (skips identity/SSH/GPG prompts, hostname)
+3. ~~Portable `stat` helper~~ — not needed: the only BSD-only call (`get_battery_status`) is already macOS-guarded; others fall back to GNU `stat`
+4. `dotfiles.sh`: `--non-interactive` flag (or `DOTFILES_NONINTERACTIVE=1`) skips identity/SSH/GPG/hostname prompts. `DOTFILES_OS` deferred to the Phase 3 OS-dispatch work
 
 ### Phase 1 — mise for language runtimes (macOS, before Nix)
 
@@ -217,16 +216,16 @@ Phases are ordered so each delivers value on its own and can be stopped after. P
 **Description**: Biggest brittleness win, independent of Nix. mise is temporarily installed from the Brewfile; Phase 2 moves it to Nix.
 
 **Implementation Steps**:
-1. Add `brew "mise"` to the Brewfile (temporary)
-2. New Stow package `mise/` → `packages.config`: `mise:$XDG_CONFIG_DIR/mise`; `config.toml` per the Appendix (versions copied from `versions.config` and `npm-globals/package.json`); enable the lockfile setting and commit `mise.lock` (verify lockfile support is non-experimental in the pinned mise version)
+1. Add `brew "mise"` to the Brewfile (temporary). Before going further, verify Homebrew's build: `mise --version` starts in ≲30 ms, and `uv` + `npm:@biomejs/biome` install (signature checks need TLS 1.3). If not, use the upstream release binary
+2. New Stow package `mise/` → `packages.config`: `mise:$XDG_CONFIG_DIR/mise`; `config.toml` per the Appendix (versions copied from `versions.config` and `npm-globals/package.json`; Rust pinned exactly); generate the lock with `mise lock --global` and commit `mise.lock` + `locks/` (the folded Stow dir writes them into the repo)
 3. New `shell/mise.sh`: add `~/.local/share/mise/shims` to `PATH`; in interactive shells run `mise activate zsh`
 4. Enable idiomatic version files so existing project files work unchanged: `idiomatic_version_file_enable_tools = ["node", "python", "go"]` (`.nvmrc`, `.node-version`, `.python-version`, `.go-version`); `.tool-versions` and `mise.toml` work by default
 5. Delete `shell/nvm.sh`, `shell/gvm.sh`; simplify `shell/rust.sh`, `shell/uv.sh`, `shell/languages.sh`
 6. Remove `get_version_requirement` callers for node/go/python/gopls; remove those entries from `versions.config` (other entries stay until Phase 2)
-7. `dotfiles.sh`: replace nvm/gvm/gopls/npm-globals/uv-python blocks in `install`/`update`/`upgrade`/`check_dependencies` with `mise install` (update) and `mise upgrade --bump` (upgrade)
-8. Delete `npm-globals/`; remove `rustup`, `uv` from Brewfile
+7. `dotfiles.sh`: replace nvm/gvm/gopls/npm-globals/uv-python blocks in `install`/`update`/`upgrade`/`check_dependencies` with `mise install --locked` (update) and `mise upgrade --bump && mise lock --global` (upgrade)
+8. Delete `npm-globals/`; remove `rustup`, `uv` from Brewfile; `brew uninstall rust rustup uv` (the leftover `rust` formula shadows rustup's cargo)
 9. Uninstall nvm (`~/.config/nvm`) and gvm (`~/.gvm`) after verifying (document; never automatic)
-10. Add the `owner-overlap` check
+10. Add the `owner-overlap` check and a `mise-lock` check (`mise lock --global --dry-run` reports no changes)
 11. Docs: `CLAUDE.md` (runtimes → mise), `shell/AGENTS.md`, `README.md`
 
 **Expected Benefits**:
@@ -243,17 +242,18 @@ Phases are ordered so each delivers value on its own and can be stopped after. P
 **Impact**: High
 
 **Implementation Steps**:
-1. `nix/packages.nix`: `stow git gnupg starship tmux neovim tree-sitter luarocks tig gh jujutsu delta cmake ripgrep jq just duckdb shellcheck direnv nix-direnv mise` + `lib.optionals isDarwin [ pinentry_mac ]` + `lib.optionals isLinux [ pinentry-curses ]`
-2. `nix/darwin.nix`: `environment.systemPackages` from the shared list; `homebrew.enable = true; homebrew.casks = [ "claude-code" "docker-desktop" ]; homebrew.onActivation.cleanup = "none";` (switch to `"uninstall"` once trusted)
-3. Homebrew stays installed (the `homebrew` module requires it); `dotfiles.sh` installs it on macOS if missing
-4. First activation: nix-darwin refuses to overwrite existing `/etc/zshrc`, `/etc/zshenv`, `/etc/bashrc` — rename each to `*.before-nix-darwin` (documented step, done by the user)
-5. `sudo nix run nix-darwin -- switch --flake .#default --impure`
-6. Verify `which -a <tool>` resolves to `/run/current-system/sw/bin` before `/opt/homebrew/bin` for each tool; then `brew uninstall` the migrated formulas
-7. **Keep the Brewfile in git until Phase 2 is verified on every Mac**, then delete it and `versions.config` (remaining `status` version checks are replaced by "is it in the flake/mise lock")
-8. Per-project flakes: new Stow package `direnv/` → `~/.config/direnv/direnvrc` that sources nix-direnv from the stable profile path (`/run/current-system/sw/share/nix-direnv/direnvrc` on macOS via `environment.pathsToLink = [ "/share/nix-direnv" ]`; `~/.nix-profile/share/nix-direnv/direnvrc` on Ubuntu); new `shell/direnv.sh` runs `direnv hook zsh` after the mise hook
-9. Generated `gpg-agent.conf`: pick `pinentry-mac` on macOS / `pinentry-curses` on Linux via the stable profile path
-10. CI: `macos-latest` job runs `nix build .#darwinConfigurations.default.system --impure`
-11. Docs: `CLAUDE.md` (drop the transitional Brewfile note; tools → `nix/packages.nix`, casks → `nix/darwin.nix`), `README.md` install flow
+1. `nix/packages.nix`: `stow git gnupg starship tmux neovim tree-sitter luarocks tig gh delta cmake ripgrep jq just shellcheck direnv nix-direnv` + `mise` from `nix/mise.nix` (upstream release binary — nixpkgs' build is 233 MB / ~200 ms startup / no TLS 1.3); `gnupg` from `nix/gnupg.nix`. `duckdb` goes to mise (aqua backend) in Phase 1 + `pinentry-curses`
+2. `nix/gnupg.nix`: `pkgs.gnupg.overrideAttrs` → 2.5.24 from upstream, `patches = [ ]` (nixpkgs' 37 patches are FreePG/Debian behavior changes written for 2.4; ship upstream as-is, like Homebrew), `postPatch = ""` (2.4's keyserver substitution doesn't apply). Not in the binary cache, so it builds locally on each gnupg bump (~37 min, mostly tests); CI needs a Nix binary cache so PRs don't rebuild it. After switching, `gpgconf --kill all` so the 2.4/brew agent doesn't linger
+3. `nix/darwin.nix`: `environment.systemPackages` from the shared list; `homebrew.enable = true; homebrew.casks = [ "claude-code" "docker-desktop" ]; homebrew.onActivation.cleanup = "none";` (switch to `"uninstall"` once trusted)
+4. Homebrew stays installed (the `homebrew` module requires it); `dotfiles.sh` installs it on macOS if missing
+5. First activation: nix-darwin refuses to overwrite existing `/etc/zshrc`, `/etc/zshenv`, `/etc/bashrc` — rename each to `*.before-nix-darwin` (documented step, done by the user)
+6. `sudo nix run nix-darwin -- switch --flake .#default --impure`
+7. Verify `which -a <tool>` resolves to `/run/current-system/sw/bin` before `/opt/homebrew/bin` for each tool; then `brew uninstall` the migrated formulas
+8. **Keep the Brewfile in git until Phase 2 is verified on every Mac**, then delete it and `versions.config` (remaining `status` version checks are replaced by "is it in the flake/mise lock")
+9. Per-project flakes: new Stow package `direnv/` → `~/.config/direnv/direnvrc` that sources nix-direnv from the stable profile path (`/run/current-system/sw/share/nix-direnv/direnvrc` on macOS via `environment.pathsToLink = [ "/share/nix-direnv" ]`; `~/.nix-profile/share/nix-direnv/direnvrc` on Ubuntu); new `shell/direnv.sh` runs `direnv hook zsh` after the mise hook
+10. Generated `gpg-agent.conf`: keep the curses/tty pinentry preference (works in tmux and over SSH), but resolve it via the stable profile path (`/run/current-system/sw/bin/…` on macOS, `~/.nix-profile/bin/…` on Ubuntu), never a store path. Add `pinentry-curses` to the shared package list
+11. CI: `macos-latest` job runs `nix build .#darwinConfigurations.default.system --impure`
+12. Docs: `CLAUDE.md` (drop the transitional Brewfile note; tools → `nix/packages.nix`, casks → `nix/darwin.nix`), `README.md` install flow
 
 **Expected Benefits**:
 - General tools pinned by `flake.lock`; atomic switch; `darwin-rebuild --rollback`
@@ -291,7 +291,7 @@ Lockfile updates stay manual: `./dotfiles.sh upgrade` locally, then `/commit` (t
 
 **Implementation Steps**:
 1. `e2e-darwin.yml` on `macos-latest` (passwordless sudo on runners): triggered by PRs touching `dotfiles.sh`, `flake.*`, `nix/**`, `mise/**`, `shell/**`, `packages.config`, plus weekly + manual. Runs `./dotfiles.sh install --non-interactive`, then asserts:
-   - `zsh -i -c 'command -v nvim rg jj gh node go gopls cargo uv'` succeeds
+   - `zsh -i -c 'command -v nvim rg gh node go gopls cargo uv duckdb'` succeeds
    - `node --version` / `go version` match `mise/config.toml`
    - `./dotfiles.sh status` exits 0
    - `zsh -i -c exit` emits no stderr and finishes within a time budget
@@ -345,10 +345,59 @@ Starts only after Phases 0–3 are complete and verified on every Mac.
 2. Same assertions as the macOS e2e (3.2), plus `--non-interactive` install and idempotence
 3. Runs on every PR (Linux runners are cheap); macOS e2e can then drop to install-path PRs + weekly
 
+## Progress
+
+### Phase 0 — done (2026-12-26)
+
+Commits on branch `nix`: `b9bcec9` (harness diet, flake + checks + CI, portability prep, this plan), `ec7beea` (`flake.lock`). `nix flake check` passes on aarch64-darwin; Linux systems are checked by CI.
+
+What landed:
+- **Harness diet (0.1):** 65 files / ~23,700 lines removed (`ARCHITECTURE.md`, `docs/` except this plan, 6 component `AGENTS.md`, repo agents + commands, global `harness-architect`, `git-status`, `pr-review`, READMEs). Before deleting, two agents extracted ~20 verified facts into `CLAUDE.md` (97 lines), `README.md`, `shell/AGENTS.md` (50 lines), and config comments. Many deleted docs were wrong about the code (e.g. claimed HTTPS-only git while `.gitconfig` rewrites GitHub to SSH).
+- **Settings:** three logging hooks → one silent syntax hook (`zsh -n` / `bash -n` / `nix-instantiate --parse`); removed `python`, `sed`, `awk`, `find` and read-only allows; added `nix flake check|show|metadata` and `bash nix/checks/` allows.
+- **Flake + CI (0.2):** `flake.nix` (checks only), `nix/checks.nix`, `nix/checks/{shell,stow,no-store-paths}.sh`, `.github/workflows/ci.yml` (actions pinned by SHA).
+- **Portability (0.3):** PATH order fix and Nix daemon sourcing in `shell/core.sh`; `--non-interactive` in `dotfiles.sh`; fixed `help` printing `show_help` instead of the script name.
+
+Deviations from the plan:
+- Homebrew moves ahead of system dirs, not to the end of PATH (see 0.3 step 1)
+- `zsh-syntax` + `shellcheck` checks merged into one `shell` check; the `agent-rules` check was dropped with the Agent Rules format
+- Portable `stat` helper and `DOTFILES_OS` not needed yet
+- Removed the dangling `~/.claude/agents` symlink. On a fresh clone `claude-code/skills/` no longer exists (no tracked files), so `~/.claude/skills` becomes a real dir and synced skills stay out of the repo
+
+Found during Phase 0, deferred:
+- [ ] `install` links `starship.toml` twice (`ln -sf` + stowing `misc` to `~`), leaving a stray `~/starship.toml` → fix in 3.1
+- [ ] `shell/agents.sh` `start_gpg_agent` still replaces `~/.gnupg/gpg.conf` with a symlink to `~/.config/gpg/machine.config` if that file exists (legacy; nothing writes it now) → delete in 3.1
+- [ ] `status` version parsing truncates versions (`jq 1.8.2` → `1.8`) and reports false "version issues" → goes away when `versions.config` is removed (Phases 1–2)
+- [x] jj removed entirely (2026-12-26): package, `shell/jj.sh`, Brewfile/versions/packages entries; unstowed
+
+### Phase 1 pre-flight spike — done (2026-12-26)
+
+Ran mise from nixpkgs (pinned to `flake.lock`'s rev) with all state in a throwaway dir, using Appendix B's config.
+
+| Assumption | Result |
+|---|---|
+| mise installs the planned tools | ✅ 11/13: node, go, python, rust, gopls, typespec, eslint, nodemon, ncu, prettier, typescript. ❌ `uv` and `npm:@biomejs/biome` — signature/provenance verification failed (see TLS below) |
+| Lockfile | ✅ `mise lock --global` writes `mise.lock` next to the global config, with checksums + URLs for macOS **and Linux x64/arm64**, plus a `locks/` dir pinning each npm tool's dependency tree. ⚠️ `mise install` does *not* write it — must run `mise lock --global` explicitly. No experimental flag needed |
+| Python | ✅ `python = "3.14"` locks to 3.14.11 |
+| Rust | ⚠️ installs via rustup into `RUSTUP_HOME`/`CARGO_HOME`, but `rust = "stable"` is locked as just `stable` — not reproducible. Pin an exact version. A leftover Homebrew `rust` formula (no dependents) conflicts with rustup; the `cargo` shim fell through to it |
+| Version files | ✅ `.nvmrc`, `.node-version`, `.python-version`, `.go-version`, `.tool-versions`, `mise.toml` all switch versions |
+| Shims in non-interactive shells | ✅ node, go, python3, gopls, tsc resolve via shims in `zsh -f` |
+| nixpkgs mise binary | ❌ **233 MB**, ~200 ms startup for *every* invocation (`--version`, `hook-env`) — that's per prompt with `activate` and per call with shims. ❌ Its HTTP client fails TLS to `tuf-repo-cdn.sigstore.dev`, which is TLS 1.3-only (curl capped at 1.2 fails the same way) — the cause of the uv/biome failures. Version 2026.11.6 vs upstream 2026.12.18 |
+| nixpkgs coverage | ✅ all 22 Phase 2 packages exist on aarch64-darwin, x86_64-linux, aarch64-linux |
+| nixpkgs versions vs brew | Same or close for most. Notable lags: **gnupg 2.4.9 vs 2.5.24** (your key is RSA 3072 on keyboxd, which 2.4 supports; restart gpg-agent when switching), **duckdb 1.5.5 vs 2.0.1** (major), shellcheck 0.11.0 vs 0.12.0, git 2.56.1 vs 2.98.0, cmake 4.5.1 vs 4.5.2 |
+
+| gnupg 2.5.24 override | ✅ Builds unpatched against nixpkgs' libgcrypt 1.12.5 etc. (only change needed: `postPatch = ""`). Test suite: 87 pass, 1 skip, 0 fail. Reads the existing keyboxd keyring and RSA 3072 signing key. ⚠️ **37 min** local build, almost all of it the test suite |
+
+Consequences for the plan:
+1. **Don't use nixpkgs' mise.** Phase 1 installs mise from Homebrew (as already planned) and step 1 now *measures* it: `mise --version` must start in ≲30 ms and `uv`/biome must install. If Homebrew's build also fails, use the upstream release binary. Phase 2 packages the upstream release binary in the flake (`nix/mise.nix`: `fetchurl` of the GitHub release + sha256, per platform) instead of `pkgs.mise`, unless nixpkgs is fixed by then. Not tested yet: downloading and running the upstream binary needs your approval.
+2. **Lockfile workflow:** `update` = `mise install --locked`; `upgrade` = `mise upgrade --bump && mise lock --global`. Commit `mise.lock` **and** `locks/`. Add a check that the lock is in sync (`mise lock --global --dry-run` reports no changes).
+3. **Pin Rust exactly** (`rust = "1.101.0"`, current stable) and `brew uninstall rust rustup` in Phase 1.
+5. **gnupg build cost:** keep tests on locally (it's the signing tool). CI must not rebuild it on every PR: cache the build (Determinate's FlakeHub Cache / magic-nix-cache, or Cachix) before the macOS darwin-build job lands in 2.1.
+4. **Per-tool exceptions to "general tools → Nix"** where nixpkgs lags meaningfully: `duckdb` → mise; `gnupg` → Nix with a 2.5.24 override (`nix/gnupg.nix`, see 2.1).
+
 ## Implementation Checklist
 
 - [x] 0.1: Harness diet — `CLAUDE.md` ≤ 100 lines with the boundary; delete `ARCHITECTURE.md`, component `AGENTS.md` (except shell), `docs/` (except this plan), repo agents and commands; one syntax hook; tighten allows
-- [~] 0.2: Flake with checks for all systems; `ci.yml` on PRs — written; check scripts pass without Nix; `nix flake check` + `flake.lock` pending local Nix install
+- [x] 0.2: Flake with checks for all systems; `ci.yml` on PRs
 - [x] 0.3: `core.sh` PATH order + nix-daemon sourcing, `--non-interactive` (portable `stat` not needed: the only BSD-only call is already macOS-guarded)
 - [ ] 1.1: mise Stow package + `mise.lock`; idiomatic version files; `shell/mise.sh`; delete nvm/gvm/npm-globals; overlap check
 - [ ] 2.1: nix-darwin + shared `nix/packages.nix`; casks via `homebrew`; direnv + nix-direnv for flake projects; then delete Brewfile + `versions.config`
@@ -367,7 +416,7 @@ Starts only after Phases 0–3 are complete and verified on every Mac.
 | Nix/mise breakage locks you out of a remote Ubuntu box | Login shell is apt `zsh`; `dotfiles.zsh` modules degrade gracefully when Nix/mise are missing (existing "never `set -e` in sourced modules" rule) |
 | Secrets leaking into world-readable `/nix/store` or committed `mise.toml` | Rule in `CLAUDE.md`; `machine.config` includes unchanged; existing `.gitignore` secret patterns |
 | Same tool from two owners, or a project with both a flake and a mise file | `owner-overlap` flake check; documented PATH/hook order (direnv after mise) |
-| nixpkgs lags on fast-moving tools (jj, neovim) | nixpkgs-unstable; per-package overlay or move to mise (aqua backend) if needed; `claude-code` stays a cask |
+| nixpkgs lags on fast-moving tools (neovim, duckdb, gnupg) | nixpkgs-unstable; per-package overlay or move to mise (aqua backend) if needed; `claude-code` stays a cask |
 | mise lockfile feature maturity | Verify in pinned mise version during Phase 1; fall back to exact versions in `config.toml` |
 | Breaking the shell between phases | Phase 1 keeps non-language `versions.config` entries; Brewfile kept until Phase 2 verified on all Macs |
 | Backing out the migration | Each phase is a separate signed commit; revert + `brew bundle` (Brewfile still in history) + nix-darwin uninstaller; nvm/gvm dirs deleted only manually after verification |
@@ -412,8 +461,10 @@ After 0.1, only these files carry context, and each phase updates them in the sa
 - [x] Ubuntu architecture: **both** x86_64 and aarch64 (CI matrix in 4.3)
 - [x] Ubuntu machine: **remote** over SSH; added **after** the macOS conversion (Phase 4)
 - [ ] Remote signing: does anything need to sign while you're *not* connected (cron, unattended agents)? If yes, use the subkey fallback instead of agent forwarding
-- [ ] Rust: mise `rust` (wraps rustup) or keep rustup standalone from Nix?
-- [ ] Python: mise owns interpreters and uv uses them, or uv manages its own interpreters (uv from mise either way)?
+- [x] Rust: mise `rust` (wraps rustup), pinned to an exact version — works in the spike
+- [x] Python: mise owns interpreters (3.14 → 3.14.11 in the lock); uv from mise uses them
+- [x] duckdb: from mise (aqua backend) — nixpkgs has 1.5.5 vs 2.0.1
+- [x] gnupg: Nix, overridden to 2.5.24 (`nix/gnupg.nix`) — nixpkgs only packages the 2.4 LTS branch
 - [x] Global Claude config: only `/commit` is used → keep `commit.*` and `settings.json`, delete the rest (0.1 step 10)
 - [ ] Should Claude be allowed to run `mise install` / `nix flake update` without prompting, or keep all state changes user-initiated? (default: prompt)
 
@@ -465,7 +516,7 @@ Versions copied from today's `versions.config` and `npm-globals/package.json`.
 node = "24.18.0"
 go = "1.26.4"
 python = "3.14"
-rust = "stable"
+rust = "1.101.0"           # exact, so the lock pins it ("stable" locks as just "stable")
 uv = "0.11.25"
 "go:golang.org/x/tools/gopls" = "0.22.0"
 "npm:@biomejs/biome" = "2.3.11"
@@ -475,9 +526,10 @@ uv = "0.11.25"
 "npm:npm-check-updates" = "19.3.1"
 "npm:prettier" = "3.7.4"
 "npm:typescript" = "5.9.3"
+duckdb = "2.0.1"           # aqua backend; nixpkgs lags (1.5.5)
 
 [settings]
-lockfile = true          # writes mise.lock next to this file (committed via the Stow package)
+lockfile = true          # `mise lock --global` writes mise.lock + locks/ next to this file (committed via the Stow package)
 idiomatic_version_file_enable_tools = ["node", "python", "go"]   # .nvmrc, .node-version, .python-version, .go-version
 ```
 

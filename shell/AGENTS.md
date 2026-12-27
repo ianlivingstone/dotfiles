@@ -17,12 +17,11 @@ in `~/.config/shell/machine.env`, sourced from `languages.sh`. No personal data 
    version managers in Phase 1).
 5. `functions.sh` – defines `fix_security_permissions`, `security_status`,
    `clear-caches`; must come before the security block and `prompt.sh`.
-6. `jj.sh` – only if `jj` is on PATH at startup (exports `JJ_CONFIG`).
-7. `security.sh` + `validate_key_security` – warns only, never aborts startup.
-8. `agents.sh` – ssh-agent synchronously (loads keys listed in
+6. `security.sh` + `validate_key_security` – warns only, never aborts startup.
+7. `agents.sh` – ssh-agent synchronously (loads keys listed in
    `~/.config/ssh/machine.config` from the Keychain); gpg-agent in the background, so
    the first signing op in a brand-new shell can race it.
-9. `prompt.sh` – last: starship, throttled security check, status line.
+8. `prompt.sh` – last: starship, throttled security check, status line.
 
 Not sourced at startup: `tmux.sh` (TPM, used by `dotfiles.sh`), `profile-startup.sh`
 (zprof report). `~/tmux.sh` sources `utils.sh` + `functions.sh` for the tmux status

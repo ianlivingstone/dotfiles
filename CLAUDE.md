@@ -9,7 +9,7 @@ Each tool has exactly one owner.
 
 | Thing | Owner | Where |
 |---|---|---|
-| General CLI tools (git, nvim, tmux, rg, jq, jj, gh, …) | Homebrew → Nix in Phase 2 | `Brewfile` → `nix/packages.nix` |
+| General CLI tools (git, nvim, tmux, rg, jq, gh, …) | Homebrew → Nix in Phase 2 | `Brewfile` → `nix/packages.nix` |
 | Language runtimes + their tools (node, go, python, rust, gopls, npm globals, uv) | nvm/gvm/uv → mise in Phase 1 | `versions.config` → `mise/config.toml` |
 | GUI apps (claude-code, docker-desktop) | Homebrew casks | `Brewfile` → nix-darwin `homebrew` module |
 | Every file in `$HOME` | GNU Stow | package dirs + `packages.config` |

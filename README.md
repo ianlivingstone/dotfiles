@@ -100,7 +100,6 @@ Every new shell greets you with a one-line summary:
   the shell warns you on startup if anything drifts.
 - GitHub HTTPS URLs are rewritten to SSH (`git/.gitconfig`), so clones (including Go
   modules) need a loaded SSH key.
-- jj commits are **not** signed; only git signs.
 - Committed a secret by accident? Revoke and rotate it first (new key, re-run
   `install`), then purge it from history with `git filter-repo`.
 
