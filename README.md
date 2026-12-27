@@ -24,8 +24,7 @@ and a GPG secret key: commit signing is mandatory, and `install` stops without o
 curl --proto '=https' --tlsv1.2 -sSfL https://install.determinate.systems/nix | sh -s -- install
 git clone https://github.com/ianlivingstone/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
-sudo nix run nix-darwin -- switch --flake .#default --impure   # CLI tools + casks
-./dotfiles.sh install     # links configs, installs runtimes, sets up keys
+./dotfiles.sh install     # Nix tools + casks (asks for sudo), configs, keys, runtimes
 exec zsh                  # restart your shell
 ```
 
@@ -33,14 +32,16 @@ CLI tools (git, gpg, neovim, tmux, …) come from Nix via
 [nix-darwin](https://github.com/nix-darwin/nix-darwin) (`nix/packages.nix`); language
 runtimes from [mise](https://mise.jdx.dev); GUI apps are Homebrew casks declared in
 `nix/darwin.nix`. After changing anything under `nix/`, apply it with
-`sudo darwin-rebuild switch --flake .#default --impure` (undo: `--rollback`).
+`./dotfiles.sh update` (undo: `./dotfiles.sh rollback`). New files under `nix/` must be
+staged first: Nix only sees files git tracks.
 
 ## 🛠️ Everyday commands
 
 ```bash
-./dotfiles.sh status      # is everything installed and up to date?
-./dotfiles.sh update      # install exactly the pinned versions (Brewfile + mise.lock)
-./dotfiles.sh upgrade     # upgrade everything + rewrite the pins (mise.lock, versions.config)
+./dotfiles.sh status      # is everything installed and linked? (exits 1 if not)
+./dotfiles.sh update      # install exactly the pinned versions (flake.lock + mise.lock)
+./dotfiles.sh upgrade     # move the pins to the latest versions, then apply
+./dotfiles.sh rollback    # undo the last change to the Nix tools
 ./dotfiles.sh reinstall   # full uninstall + install (re-prompts for identity/keys)
 ./dotfiles.sh uninstall   # remove all symlinks
 ./dotfiles.sh help        # list commands
@@ -99,12 +100,6 @@ the untracked `~/.config/gh/hosts.yml`).
 
 Personal, machine-specific settings live in `~/.config/git/` and `~/.config/ssh/` and
 are **never** committed to the repo.
-
-Every new shell greets you with a one-line summary:
-
-```
-🏠 user@host ~/directory | 📦 main ✓ | 🔋 100% | 🕐 14:32
-```
 
 ## 🔒 Security
 

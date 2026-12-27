@@ -1,0 +1,30 @@
+name: macOS install
+
+# Full fresh install on a clean macOS runner, then `status` (fails if anything's missing). Weekly and on demand
+# rather than per PR: without a Nix binary cache it builds gnupg 2.5 from source
+# (~40 min, see nix/gnupg.nix).
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      GITHUB_TOKEN: ${{ github.token }} # mise downloads from GitHub releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Install
+        run: ./dotfiles.sh install --non-interactive
+      - name: Install again (must be repeatable)
+        run: ./dotfiles.sh install --non-interactive
+      - name: Install didn't change tracked files (lockfiles stay put)
+        run: git diff --exit-code
+      - name: Nothing missing
+        run: ./dotfiles.sh status

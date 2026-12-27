@@ -11,7 +11,7 @@ Each tool has exactly one owner.
 |---|---|---|
 | General CLI tools (git, gpg, nvim, tmux, rg, jq, gh, direnv, …) | Nix | `nix/packages.nix` (gnupg 2.5: `nix/gnupg.nix`) |
 | Language runtimes + their tools (node, go, python, rust, gopls, uv, duckdb, npm tools) | mise | `mise/.config/mise/config.toml` (prefixes) + `mise.lock` (exact) |
-| GUI apps (claude-code, docker-desktop) + mise's binary on macOS | Homebrew, declared in nix-darwin | `homebrew.*` in `nix/darwin.nix` (mirrored in `Brewfile` until Phase 3) |
+| GUI apps (claude-code, docker-desktop) + mise's binary on macOS | Homebrew, declared in nix-darwin | `homebrew.*` in `nix/darwin.nix` |
 | Every file in `$HOME` | GNU Stow | package dirs + `packages.config` |
 | Personal / machine data (identity, keys, hostname) | `dotfiles.sh install` prompts | `~/.config/{git,ssh}/machine.config`, `~/.gnupg/*.conf` |
 
@@ -88,9 +88,9 @@ has two owners. Formulas you `brew install` by hand outside these lists are your
 ## Commands and checks
 
 ```bash
-./dotfiles.sh install [--non-interactive]   # link configs, prompt for identity/keys
-./dotfiles.sh status                        # what's linked, what's out of date
-./dotfiles.sh update | upgrade | reinstall | uninstall
+./dotfiles.sh install [--non-interactive]   # Nix tools, links, identity/keys, runtimes
+./dotfiles.sh status                        # report; exits 1 if a link/tool/runtime is missing
+./dotfiles.sh update | upgrade | rollback | reinstall | uninstall
 nix flake check                             # all checks (needs Nix)
 bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow,
                                             #   no-store-paths, owner-overlap
@@ -98,10 +98,10 @@ bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow
 
 ## Nix (macOS: nix-darwin)
 
-- Apply (from the repo): `sudo darwin-rebuild switch --flake .#default --impure`
-  (`--impure` reads `SUDO_USER`/`USER` so no username is committed). Build without
+- Apply: `./dotfiles.sh update` (runs `sudo darwin-rebuild switch --flake .#default
+  --impure`; `--impure` reads `SUDO_USER`/`USER` so no username is committed). Build without
   applying: `nix build --impure .#darwinConfigurations.default.system`. Undo:
-  `sudo darwin-rebuild --rollback`. Flakes only see files git tracks: stage new files first.
+  `./dotfiles.sh rollback`. Flakes only see files git tracks: stage new files first.
 - nix-darwin does **not** manage `/etc/zshrc`/`zshenv`/`bashrc` (Apple's key bindings
   and history settings stay); `shell/core.sh` adds `/run/current-system/sw/bin` and its
   zsh completions instead.

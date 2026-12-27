@@ -35,33 +35,38 @@ check_package_status() {
         return 1
     fi
 
-    # Use stow to check if package is properly stowed
+    # Dry-run a plain stow: it plans an action (LINK/MKDIR/...) only for links that are
+    # missing, and nothing when the package is fully linked. (Not --restow: that
+    # re-plans every existing link, which hides a missing one among them.)
     local stow_output exit_code
     cd "$dotfiles_dir" || return 1
-    stow_output=$(stow --no --verbose --restow --target="$target" "$package" 2>&1)
+    stow_output=$(stow --no --verbose --target="$target" "$package" 2>&1)
     exit_code=$?
 
-    # Determine status based on stow output and exit code
     if [[ $exit_code -eq 0 ]]; then
-        if [[ -z "$stow_output" ]]; then
-            # No output means already properly stowed
-            echo "   ✅ $package → properly stowed to $target"
-        elif [[ "$stow_output" =~ "reverts previous action" ]]; then
-            # "reverts previous action" means stow is fixing/updating existing links
+        local first_change
+        first_change=$(grep -E '^[A-Z]+: ' <<<"$stow_output" | grep -v '^WARNING: ' | head -1)
+        if [[ -z "$first_change" ]]; then
             echo "   ✅ $package → properly stowed to $target"
         else
-            # Other changes needed
-            local first_line=$(echo "$stow_output" | grep -E "^(LINK|UNLINK|MKDIR)" | head -1)
-            echo "   ⚠️  $package → would make changes: $first_line"
+            echo "   ❌ $package → not linked: $first_change"
+            return 1
         fi
     else
         local error_summary=$(echo "$stow_output" | head -1 | sed 's/stow: //')
         echo "   ❌ $package → error: $error_summary"
+        return 1
     fi
 }
 
 # Comprehensive unified dotfiles status
+# Exits non-zero if anything an install puts in place is missing (links, tools,
+# runtimes, the Nix system) or a new shell is broken (startup errors, Nix tools
+# shadowed on PATH). Keys, agents, GitHub, and permissions are reported only:
+# they depend on the session (and a --non-interactive install doesn't set up keys).
 dotfiles_status() {
+    local missing=0
+    zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null
     echo "🏠 Dotfiles Status"
     echo "=================="
     echo
@@ -88,7 +93,7 @@ dotfiles_status() {
         # Skip empty lines and comments
         [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
         # Check this package using stow
-        check_package_status "$line" "$dotfiles_dir"
+        check_package_status "$line" "$dotfiles_dir" || (( missing++ ))
     done < "$dotfiles_dir/packages.config"
     echo
 
@@ -111,6 +116,7 @@ dotfiles_status() {
         echo "   ⚠️  Core System Tools: ${#missing_tools[@]} missing"
         for tool in "${missing_tools[@]}"; do
             echo "       ❌ $tool: Not installed"
+            (( missing++ ))
         done
     fi
 
@@ -123,11 +129,13 @@ dotfiles_status() {
         if [[ -n "$runtimes" ]]; then
             echo "   Runtimes (mise):"
             echo "$runtimes" | sed 's/^/     /'
+            (( missing += $(grep -c '❌' <<<"$runtimes") ))
         else
             echo "   ⚠️  mise: no runtimes configured (see mise/.config/mise/config.toml)"
         fi
     else
-        echo "   ❌ mise: Not installed (it's in the Brewfile)"
+        echo "   ❌ mise: Not installed (it's in nix/darwin.nix)"
+        (( missing++ ))
     fi
 
     # Editor and Tools
@@ -135,18 +143,21 @@ dotfiles_status() {
         echo "   ✅ Neovim: $(nvim --version | head -1 | awk '{print $2}')"
     else
         echo "   ❌ Neovim: Not installed"
+        (( missing++ ))
     fi
 
     if command -v tmux &>/dev/null; then
         echo "   ✅ Tmux: $(tmux -V | awk '{print $2}')"
     else
         echo "   ❌ Tmux: Not installed"
+        (( missing++ ))
     fi
 
     if command -v starship &>/dev/null; then
         echo "   ✅ Starship: $(starship --version | head -1 | awk '{print $2}')"
     else
         echo "   ❌ Starship: Not installed"
+        (( missing++ ))
     fi
 
     # Docker
@@ -175,6 +186,7 @@ dotfiles_status() {
         fi
     else
         echo "   ❌ Docker: Not installed"
+        (( missing++ ))
     fi
     echo
 
@@ -275,13 +287,53 @@ dotfiles_status() {
     # Security permissions validation
     validate_security_permissions
 
-    # Version requirements validation
+    # A fresh interactive shell: it must start without errors (a broken shell/ module is
+    # the likeliest breakage), and Homebrew or the system mustn't shadow Nix's tools.
     echo
-    echo "📋 Version Requirements:"
-    validate_tool_versions
+    echo "🐚 New shell:"
+    local shell_err_file shell_git shell_err
+    shell_err_file=$(mktemp)
+    shell_git=$(zsh -i -c 'whence -p git' 2>"$shell_err_file" | tail -1)
+    shell_err=$(<"$shell_err_file")
+    rm -f "$shell_err_file"
+    if [[ -z "$shell_err" ]]; then
+        echo "   ✅ Starts without errors"
+    else
+        echo "   ❌ Startup errors:"
+        echo "$shell_err" | head -5 | sed 's/^/       /'
+        (( missing++ ))
+    fi
+    if [[ -x /run/current-system/sw/bin/git ]]; then
+        if [[ "$shell_git" == /run/current-system/sw/bin/git ]]; then
+            echo "   ✅ Nix tools come first on PATH"
+        else
+            echo "   ❌ git resolves to $shell_git, shadowing Nix's (check PATH order in shell/core.sh)"
+            (( missing++ ))
+        fi
+    fi
+
+    # Pinned versions: Nix tools (flake.lock) and runtimes (mise.lock, listed above)
+    echo
+    echo "📌 Pins:"
+    if [[ -L /nix/var/nix/profiles/system ]]; then
+        local generation="${$(readlink /nix/var/nix/profiles/system)#system-}"
+        echo "   ✅ Nix tools: generation ${generation%-link} (./dotfiles.sh rollback undoes the last change)"
+    else
+        echo "   ❌ Nix tools: not applied yet (./dotfiles.sh update)"
+        (( missing++ ))
+    fi
+    local locked_at
+    locked_at=$(jq -r '.nodes.nixpkgs.locked.lastModified // empty' "$DOTFILES_ROOT/flake.lock" 2>/dev/null)
+    if [[ -n "$locked_at" ]]; then
+        echo "   📅 nixpkgs pinned $(( (EPOCHSECONDS - locked_at) / 86400 )) days ago (./dotfiles.sh upgrade moves it)"
+    fi
 
     echo
+    if (( missing > 0 )); then
+        echo "❌ $missing problem(s) above (missing links/tools/runtimes: ./dotfiles.sh update)"
+    fi
     echo "💡 Run './dotfiles.sh help' for management commands"
+    (( missing == 0 ))
 }
 
 # Security validation and auto-fix function
@@ -503,98 +555,6 @@ _clear_caches() {
     _describe 'target' targets
 }
 (( $+functions[compdef] )) && compdef _clear_caches clear-caches
-
-# Version validation function
-validate_tool_versions() {
-    local versions_file="$DOTFILES_ROOT/versions.config"
-    local issues=()
-
-    if [[ ! -f "$versions_file" ]]; then
-        return 0
-    fi
-
-    while IFS=':' read -r tool min_version; do
-        # Skip comments and empty lines
-        [[ -z "$tool" || "$tool" =~ ^[[:space:]]*# ]] && continue
-
-        # Trim whitespace
-        tool=$(echo "$tool" | xargs)
-        min_version=$(echo "$min_version" | xargs)
-
-        if command -v "$tool" &>/dev/null; then
-            local current_version=""
-            case "$tool" in
-                "docker")
-                    current_version=$(docker --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "git")
-                    current_version=$(git --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "zsh")
-                    current_version=$(zsh --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "stow")
-                    current_version=$(stow --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "brew")
-                    current_version=$(brew --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "just")
-                    current_version=$(just --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "nvim")
-                    current_version=$(nvim --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "tmux")
-                    current_version=$(tmux -V 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+')
-                    ;;
-                "starship")
-                    current_version=$(starship --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "jq")
-                    current_version=$(jq --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+')
-                    ;;
-                "rg")
-                    current_version=$(rg --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "luarocks")
-                    current_version=$(luarocks --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-                "gpg")
-                    current_version=$(gpg --version 2>/dev/null | head -1 | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-                    ;;
-            esac
-
-            if [[ -n "$current_version" ]]; then
-                # Normalize versions for comparison (remove prefixes for comparison only)
-                local current_clean="$current_version"
-                local min_clean="$min_version"
-
-                # Remove common prefixes for comparison
-                current_clean="${current_clean#v}"
-                current_clean="${current_clean#go}"
-                min_clean="${min_clean#v}"
-                min_clean="${min_clean#go}"
-
-                # Simple version comparison (works for major.minor.patch)
-                if ! printf '%s\n%s\n' "$min_clean" "$current_clean" | sort -V | head -1 | grep -q "^$min_clean$"; then
-                    issues+=("$tool: $current_version < $min_version (required)")
-                fi
-            fi
-        fi
-    done < "$versions_file"
-
-    if [[ ${#issues[@]} -gt 0 ]]; then
-        echo "   ⚠️  Version issues found:"
-        for issue in "${issues[@]}"; do
-            echo "       • $issue"
-        done
-        return 1
-    else
-        echo "   ✅ All tools meet minimum version requirements"
-        return 0
-    fi
-}
 
 # Simple alias to dotfiles.sh script (now handles caching internally)
 alias dotfiles="$DOTFILES_ROOT/dotfiles.sh"

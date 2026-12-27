@@ -410,7 +410,7 @@ Not yet verified:
 - [x] Shell startup: 0.14 s on power vs the 0.24 s baseline (nvm/gvm/uv modules gone; mise activates last). Earlier readings of 0.37 s were taken while the laptop was throttled at 7% battery
 - [ ] User cleanup after a few days on mise: `brew uninstall rust rustup uv duckdb`; `rm -r ~/.config/nvm ~/.gvm ~/.local/share/uv/python`
 
-### Phase 2 — Nix for CLI tools on macOS (2026-12-26, built; awaiting activation)
+### Phase 2 — Nix for CLI tools on macOS (2026-12-26; activated 2026-12-27)
 
 What landed (system built with `nix build`, not yet activated):
 - `flake.nix` + nix-darwin input (`darwinConfigurations.default`); `nix/darwin.nix`, `nix/packages.nix` (17 tools + gnupg), `nix/gnupg.nix` (2.5.24; reused the earlier 37-min build), `nix/mise.nix` (Linux only).
@@ -423,11 +423,20 @@ What landed (system built with `nix build`, not yet activated):
 - Dropped from the planned list: `delta` (not installed/used), `zsh` (login shell is `/bin/zsh`).
 
 Remaining (user):
-- [ ] Activate: `sudo nix run nix-darwin -- switch --flake .#default --impure` (stage new files first: flakes only see tracked files)
+- [x] Activate (generation 1, 2026-12-27): git/gpg 2.5.24/nvim/tmux/starship resolve from `/run/current-system/sw/bin`, mise from Homebrew; startup 0.16 s
 - [ ] Point gpg-agent at Nix's pinentry and restart GnuPG's daemons on 2.5.24 from Nix
-- [ ] New shell: `which -a git gpg nvim tmux rg jq gh starship` → `/run/current-system/sw/bin` first; startup time unchanged
 - [ ] `brew uninstall` the formulas Nix now provides (and `jj`, `rust`, `rustup`, `uv`, `duckdb`, `zsh` from Phase 1)
-- [ ] Fresh-install gap until Phase 3: `dotfiles.sh install` doesn't run darwin-rebuild yet (README documents the manual step); Brewfile + `versions.config` deleted in Phase 3
+
+### Phase 3 — `dotfiles.sh` on Nix + mise + Stow (2026-12-27)
+
+What landed:
+- **`dotfiles.sh`** (1,147 → 955 lines): `bootstrap_os` (checks Homebrew + Nix, prints their installers rather than piping them into a shell), `apply_tools` (`sudo darwin-rebuild switch`; first run builds the system from `flake.lock` and uses its own darwin-rebuild, so nothing unpinned runs), `rollback_tools`, `check_dependencies` (one loop, after apply), `stow_all --restow|--delete` (replaces two copies of the package loop and uninstall's buggy manual symlink sweep), `link_dotfiles`, `install_runtimes`. `install` = bootstrap → apply → check → link → identity → tmux → runtimes; `update` = apply → link → runtimes → tmux; `upgrade` = `nix flake update` → apply → `nix store diff-closures` → mise upgrade + relock → `brew upgrade` → `:Lazy update`; new `rollback`. Linux branches print "Phase 4" and fail. The identity/SSH/GPG/hostname code (~450 lines) is unchanged — the ≤ 400-line target assumed it would shrink; it didn't need to.
+- **Removed:** `Brewfile`, `versions.config`, `install_brew_packages`, `set_version_pin`, `validate_tool_versions` (and its false "version issues"). `status` shows the Nix generation and how old the nixpkgs pin is.
+- **Bug fixes:** starship config moved to `misc/.config/starship.toml` so Stow places it (no more `ln -sf` + stray `~/starship.toml`); `start_gpg_agent` no longer can replace `~/.gnupg/gpg.conf` with a symlink to the unused `~/.config/gpg/machine.config`; `configure_machine_keys` no longer creates that dir.
+- **`status` exits 1 when anything an install puts in place is missing:** a package not linked, a tool, a runtime, mise, or the Nix system. It also starts a fresh `zsh -i` and fails if startup writes to stderr or if Nix's `git` is shadowed on PATH (covers gpg 2.5 too: same profile). Keys, agents, GitHub, and permissions are still reported but don't fail it (they're session-dependent, and a `--non-interactive` install doesn't set up keys). Fixed along the way: link checks used a dry-run `--restow`, which re-plans every existing link and hid a missing one among them; a plain `stow --no` dry run plans actions only for missing links.
+- **macOS install test:** `.github/workflows/e2e-darwin.yml` runs `install --non-interactive` twice, `git diff --exit-code`, then `./dotfiles.sh status` on a fresh runner, weekly and on demand (not per PR: it builds gnupg, ~40 min, until there's a binary cache). A separate e2e script was tried and folded into `status` instead.
+
+Not yet verified (need sudo, so run by the user): `./dotfiles.sh update`, `upgrade`, `rollback`; first run of the macOS install workflow.
 
 ## Implementation Checklist
 
@@ -435,9 +444,9 @@ Remaining (user):
 - [x] 0.2: Flake with checks for all systems; `ci.yml` on PRs
 - [x] 0.3: `core.sh` PATH order + nix-daemon sourcing, `--non-interactive` (portable `stat` not needed: the only BSD-only call is already macOS-guarded)
 - [x] 1.1: mise Stow package + `mise.lock`; idiomatic version files; `shell/mise.sh`; delete nvm/gvm/npm-globals; overlap check (user cleanup pending)
-- [~] 2.1: nix-darwin + shared `nix/packages.nix`; casks via `homebrew`; direnv + nix-direnv for flake projects — built, awaiting activation; Brewfile + `versions.config` removal moves to Phase 3
-- [ ] 3.1: Shrink `dotfiles.sh` with OS-dispatch seams; `rollback`
-- [ ] 3.2: macOS fresh-install e2e (incl. per-project fixtures)
+- [x] 2.1: nix-darwin + shared `nix/packages.nix`; casks via `homebrew`; direnv + nix-direnv for flake projects (user: pinentry switch + `brew uninstall` pending)
+- [x] 3.1: `dotfiles.sh` on darwin-rebuild with OS-dispatch seams; `rollback`; Brewfile + `versions.config` removed
+- [x] 3.2: macOS fresh-install test (`status` is the assertion) — workflow not yet run
 - [ ] **Gate:** Phases 0–3 verified on every Mac
 - [ ] 4.1: Ubuntu `buildEnv` + Linux branches in `dotfiles.sh`
 - [ ] 4.2: Remote commit signing (GPG agent forwarding)
@@ -477,7 +486,7 @@ After 0.1, only these files carry context, and each phase updates them in the sa
 - [ ] Fresh Mac: `./dotfiles.sh install --non-interactive` passes in the macOS e2e job
 - [ ] No `curl | bash` steps except the Nix and Homebrew installers
 - [ ] `./dotfiles.sh rollback` restores the previous Nix generation
-- [ ] `dotfiles.sh` ≤ 400 lines
+- [x] `dotfiles.sh` cut to 955 lines; the rest is identity/key setup (target of 400 dropped)
 - [ ] Nix writes nothing under `$HOME`; every dotfile is a Stow symlink; no tool has two owners
 - [ ] No personal data in the repo, `/nix/store`, or `mise.toml`
 - [ ] No context file mentions Brewfile (formulas), nvm, gvm, or `versions.config`

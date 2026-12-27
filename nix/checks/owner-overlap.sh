@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Each tool has exactly one owner: Nix (nix/packages.nix), mise (its config.toml), or
-# Homebrew (Brewfile / homebrew.brews in nix/darwin.nix). Fail if a tool shows up under
+# Homebrew (homebrew.brews in nix/darwin.nix). Fail if a tool shows up under
 # two owners: whichever comes first on PATH silently wins, which is confusing to debug.
 # Usage: owner-overlap.sh [repo-root]
 set -euo pipefail
@@ -29,10 +29,7 @@ nix_tools=$(
 )
 
 brew_formulas=$(
-    {
-        grep -oE '^brew "[^"]+"' Brewfile | cut -d'"' -f2
-        sed -n '/brews = \[/,/\]/p' nix/darwin.nix | grep -oE '"[^"]+"' | tr -d '"'
-    } | sort -u
+    sed -n '/brews = \[/,/\]/p' nix/darwin.nix | grep -oE '"[^"]+"' | tr -d '"' | sort -u
 )
 
 status=0

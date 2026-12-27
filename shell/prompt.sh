@@ -6,48 +6,16 @@
 SHELL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-${(%):-%N}}")" && pwd)"
 source "$SHELL_DIR/utils.sh"
 
-# Shell status function
-shell_status() {
-    # Only show for interactive shells
-    [[ $- != *i* ]] && return
-
-    # Use zsh builtins instead of forking whoami/hostname/pwd|sed.
-    # (Dropped the uptime segment: it spawned 5 processes for marginal value.)
-    local user_host="${USER}@${HOST%%.*}"
-    local current_dir="${PWD/#$HOME/~}"
-    local current_time="$(date '+%H:%M')"
-
-    # Git info if in a git repository
-    local git_info=""
-    if git rev-parse --git-dir > /dev/null 2>&1; then
-        local branch="$(git branch --show-current 2>/dev/null || echo 'detached')"
-        local git_status=""
-        if [[ -z "$(git status --porcelain 2>/dev/null)" ]]; then
-            git_status="✓"
-        else
-            git_status="±"
-        fi
-        git_info="📦 $branch $git_status | "
-    fi
-
-    # Battery info if available
-    local battery_info=""
-    if battery_status=$(get_battery_status 2>/dev/null); then
-        battery_info="$battery_status | "
-    fi
-
-    echo "🏠 $user_host $current_dir | $git_info$battery_info🕐 $current_time"
-}
-
 # Initialize starship prompt (init script cached; see source_cached_init)
 (( $+commands[starship] )) && source_cached_init starship starship init zsh
 
-# Show status on new interactive shell
+# New interactive shells: background warm-up and a throttled security check. Startup
+# prints nothing unless the check finds a problem.
 if [[ $- == *i* ]]; then
     # If we're in a git repo, warm `git status` in the background now (disowned, no
     # output) so the fsmonitor daemon and untracked cache are primed before your first
     # command. The first status per repo/boot is a cold full scan; paying it off the
-    # prompt while you read this banner means the first prompt's git module is already fast.
+    # first prompt means its git module is already fast.
     if git rev-parse --is-inside-work-tree &>/dev/null; then
         (git status --porcelain &>/dev/null &) &>/dev/null
     fi
@@ -82,7 +50,4 @@ if [[ $- == *i* ]]; then
         mkdir -p "${sec_stamp:h}" && chmod 700 "${sec_stamp:h}" && touch "$sec_stamp"
     fi
     unsetopt EXTENDEDGLOB
-
-    shell_status
-    echo "💡 Run 'dotfiles status' to check your complete setup status"
 fi

@@ -20,7 +20,7 @@ in `~/.config/shell/machine.env`, sourced from `languages.sh`. No personal data 
 7. `agents.sh` – ssh-agent synchronously (loads keys listed in
    `~/.config/ssh/machine.config` from the Keychain); gpg-agent in the background, so
    the first signing op in a brand-new shell can race it.
-8. `prompt.sh` – starship, throttled security check, status line.
+8. `prompt.sh` – starship, throttled security check (prints only on problems).
 9. `activate_mise`, then `activate_direnv` – last, interactive only: their hooks fire
    on every `cd` (mise's ~60 ms), including `cd`s the modules above make while loading.
 
