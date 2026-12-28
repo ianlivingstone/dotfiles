@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # `just check`, exactly as run locally before committing: flake checks + the macOS
+  # system evaluates (lint), and mise.lock matches mise's config (lock, which needs
+  # the network, so it can't be a sandboxed flake check). just comes from the pinned
+  # nixpkgs, as on a Mac.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: false
+          cache: false
+      - run: nix run --inputs-from . nixpkgs#just -- check

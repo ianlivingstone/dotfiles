@@ -1,0 +1,53 @@
+name: macOS install
+
+# Full fresh install on a clean macOS runner, then `status` (fails if anything's missing).
+# Runs on PRs that touch the install, on main, weekly to catch drift (casks, upstream
+# downloads), and on demand (`just test-macos`).
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/e2e-darwin.yml"
+      - "justfile"
+      - "dotfiles.sh"
+      - "flake.*"
+      - "nix/**"
+      - "mise/**"
+      - "shell/**"
+      - "packages.config"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/e2e-darwin.yml"
+      - "justfile"
+      - "dotfiles.sh"
+      - "flake.*"
+      - "nix/**"
+      - "mise/**"
+      - "shell/**"
+      - "packages.config"
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      GITHUB_TOKEN: ${{ github.token }} # mise downloads from GitHub releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      # No Nix store cache: gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache,
+      # so every run builds it (~15 min). cache-nix-action can't restore into
+      # Determinate Nix (its database merge expects upstream Nix's schema).
+      # Install twice, nothing tracked changes, status passes (see the justfile).
+      - name: Fresh install
+        run: nix run --inputs-from . nixpkgs#just -- test-install

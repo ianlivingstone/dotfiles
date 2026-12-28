@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 
-# Dotfiles management script using GNU Stow
+# Dotfiles management: Nix installs CLI tools (nix/), mise installs language runtimes
+# (mise/), and GNU Stow links every file in $HOME (packages.config).
 
 set -euo pipefail
 trap 'echo "❌ Installation failed at line $LINENO" >&2; exit 1' ERR
@@ -11,11 +12,18 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # Source utilities for consistent XDG handling
 source "$DOTFILES_DIR/shell/utils.sh"
 
+# Find the Nix-installed tools (stow, git, ...) whatever shell called this script: CI
+# steps and fresh installs don't have nix-darwin's profile on PATH. Re-run after
+# darwin-rebuild, which creates it on a first install.
+use_nix_system_path() {
+    [[ -d /run/current-system/sw/bin ]] || return 0
+    path=(/run/current-system/sw/bin ${path:#/run/current-system/sw/bin})
+    rehash
+}
+use_nix_system_path
+
 # XDG Base Directory - use centralized function
 XDG_CONFIG_DIR="$(get_xdg_config_dir)"
-
-# NVM lives in XDG config (matches shell/nvm.sh), not nvm's default ~/.nvm
-export NVM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nvm"
 
 # Read packages from config file
 PACKAGES=()
@@ -41,264 +49,169 @@ NC='\033[0m' # No Color
 # Secure curl command with HTTPS-only enforcement
 SECURE_CURL="curl --proto '=https' --tlsv1.2"
 
+# A shell opened right after installing Nix may not have it on PATH yet.
+if ! command -v nix &> /dev/null && [[ -r /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]]; then
+    set +u
+    source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+    set -u
+fi
+
 show_help() {
     echo "🏠 Dotfiles Management Script"
     echo ""
-    echo "Usage: $0 [COMMAND]"
+    echo "Usage: ${ZSH_ARGZERO:-$0} [COMMAND] [--non-interactive]"
     echo ""
     echo "Commands:"
-    echo "  install     Install/link all dotfiles (default)"
+    echo "  install     Apply Nix tools, link dotfiles, set up identity/keys, install runtimes"
+    echo "  update      Converge to the lockfiles (flake.lock, mise.lock) and re-link dotfiles"
+    echo "  upgrade     Move flake.lock and mise.lock to the latest versions, then apply"
+    echo "  rollback    Undo the last change to the Nix tools (previous generation)"
+    echo "  status      Show links, tools, runtimes, and security status"
+    echo "  reinstall   Unlink everything, then install"
     echo "  uninstall   Remove all dotfile symlinks"
-    echo "  reinstall   Uninstall then install dotfiles"
-    echo "  status      Show status of dotfile symlinks"
-    echo "  update      Bring tools to pinned versions (versions.config + Brewfile)"
-    echo "  upgrade     Upgrade everything to latest + record new pins in versions.config"
     echo "  help        Show this help message"
     echo ""
-    echo "Examples:"
-    echo "  $0              # Install dotfiles"
-    echo "  $0 install      # Install dotfiles"
-    echo "  $0 uninstall    # Remove dotfiles"
-    echo "  $0 status       # Check status"
-    echo "  $0 update       # Converge tools to pinned versions"
-    echo "  $0 upgrade      # Upgrade everything to latest"
+    echo "Options:"
+    echo "  --non-interactive   Skip identity/key/hostname prompts (CI, re-provisioning)"
+    echo ""
+    echo "Applying Nix tools runs sudo (nix-darwin manages the system profile)."
 }
 
-check_dependencies() {
-    local auto_install="${1:-false}"
-    local missing_deps=()
-    local installable_deps=()
+# --- OS-specific steps (Phase 4 of the migration plan adds the Linux branches) ---
 
-    # Check for required tools
-    if ! command -v stow &> /dev/null; then
-        missing_deps+=("stow")
-    fi
+unsupported_os() {
+    echo -e "${RED}❌ $(uname -s) isn't supported yet (Ubuntu: migration plan, Phase 4)${NC}"
+    return 1
+}
 
-    if ! command -v starship &> /dev/null; then
-        missing_deps+=("starship")
-    fi
-
-    if ! command -v git &> /dev/null; then
-        missing_deps+=("git")
-    fi
-
-    if ! command -v zsh &> /dev/null; then
-        missing_deps+=("zsh")
-    fi
-
-    if ! command -v luarocks &> /dev/null; then
-        missing_deps+=("luarocks")
-    fi
-
-    if ! command -v rg &> /dev/null; then
-        missing_deps+=("rg")
-    fi
-
-    if ! command -v jq &> /dev/null; then
-        missing_deps+=("jq")
-    fi
-
-    if ! command -v brew &> /dev/null; then
-        missing_deps+=("brew")
-    fi
-
-    if ! command -v just &> /dev/null; then
-        missing_deps+=("just")
-    fi
-
-    if ! command -v duckdb &> /dev/null; then
-        missing_deps+=("duckdb")
-    fi
-
-    if ! command -v nvim &> /dev/null; then
-        missing_deps+=("nvim")
-    fi
-
-    if ! command -v tmux &> /dev/null; then
-        missing_deps+=("tmux")
-    fi
-
-    if ! command -v tig &> /dev/null; then
-        missing_deps+=("tig")
-    fi
-
-    if ! command -v tree-sitter &> /dev/null; then
-        missing_deps+=("tree-sitter")
-    fi
-
-    if ! command -v gh &> /dev/null; then
-        missing_deps+=("gh")
-    fi
-
-    if ! command -v jj &> /dev/null; then
-        missing_deps+=("jj")
-    fi
-
-    if ! command -v shellcheck &> /dev/null; then
-        missing_deps+=("shellcheck")
-    fi
-
-    if ! command -v cmake &> /dev/null; then
-        missing_deps+=("cmake")
-    fi
-
-    if ! command -v claude &> /dev/null; then
-        missing_deps+=("claude")
-    fi
-
-    # Note: Python is managed by uv (checked in shell/uv.sh module)
-
-    # Check for Go tools (can be auto-installed)
-    if ! command -v gopls &> /dev/null; then
-        if [[ "$auto_install" == "true" ]] && command -v go &> /dev/null; then
-            installable_deps+=("gopls")
-        else
-            missing_deps+=("gopls")
-        fi
-    fi
-
-    # Check for development environment managers
-    if ! command -v nvm &> /dev/null && [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
-        missing_deps+=("nvm")
-    fi
-
-    if ! command -v gvm &> /dev/null && [[ ! -s "$HOME/.gvm/scripts/gvm" ]]; then
-        missing_deps+=("gvm")
-    fi
-
-    # rustup is keg-only in Homebrew, so it may not be linked onto PATH
-    if ! command -v rustup &> /dev/null && [[ ! -x "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/rustup/bin/rustup" ]]; then
-        missing_deps+=("rustup")
-    fi
-
-    # Check for uv (managed by Homebrew — see Brewfile; installed by install/update)
-    if ! command -v uv &> /dev/null; then
-        missing_deps+=("uv")
-    fi
-
-    # Check for security tools
-    if ! command -v gpg &> /dev/null; then
-        missing_deps+=("gpg")
-    fi
-
-    # Auto-install if requested
-    if [[ "$auto_install" == "true" ]] && [[ ${#installable_deps[@]} -gt 0 ]]; then
-        echo -e "${BLUE}📦 Auto-installing missing dependencies...${NC}"
-        echo ""
-
-        for dep in "${installable_deps[@]}"; do
-            case "$dep" in
-                gopls)
-                    echo -e "${YELLOW}⚠️  gopls not found, installing...${NC}"
-                    if go install golang.org/x/tools/gopls@latest; then
-                        echo -e "${GREEN}✅ gopls installed successfully!${NC}"
-                    else
-                        echo -e "${RED}❌ Failed to install gopls${NC}"
-                        missing_deps+=("gopls")
-                    fi
-                    ;;
-            esac
-        done
-
-        echo ""
-    fi
-
-    # Check for containerization tools
-    if ! command -v docker &> /dev/null; then
-        missing_deps+=("docker")
-    else
-        # Validate Docker version (requires 28+)
-        local docker_version=$(docker --version 2>/dev/null | grep -o '[0-9]\+\.[0-9]\+' | head -1)
-        if [[ -n "$docker_version" ]]; then
-            local major_version=${docker_version%%.*}
-            if [[ $major_version -lt 28 ]]; then
-                echo -e "${YELLOW}⚠️  Docker version $docker_version found, but 28+ required${NC}"
-                missing_deps+=("docker-upgrade")
+# Homebrew and Nix must already be installed. Both installers need sudo and a human
+# watching, so print the commands instead of piping them into a shell from here.
+bootstrap_os() {
+    case "$(uname -s)" in
+        Darwin)
+            local missing=0
+            if ! command -v brew &> /dev/null; then
+                echo -e "${RED}❌ Homebrew not found.${NC} Install it with:"
+                echo "   /bin/bash -c \"\$($SECURE_CURL -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+                missing=1
             fi
-        fi
-    fi
+            if ! command -v nix &> /dev/null; then
+                echo -e "${RED}❌ Nix not found.${NC} Install it with:"
+                echo "   $SECURE_CURL -sSfL https://install.determinate.systems/nix | sh -s -- install"
+                missing=1
+            fi
+            return $missing
+            ;;
+        *) unsupported_os ;;
+    esac
+}
 
-    # Check for optional tools - none currently
+# Build and activate the Nix-managed tools and casks (nix/darwin.nix). The flake only
+# sees files git tracks: stage new files under nix/ before running this.
+apply_tools() {
+    case "$(uname -s)" in
+        Darwin)
+            local flake="$DOTFILES_DIR#default"
+            echo -e "${BLUE}❄️  Applying nix/darwin.nix (sudo: nix-darwin manages the system profile)...${NC}"
+            if command -v darwin-rebuild &> /dev/null; then
+                sudo darwin-rebuild switch --flake "$flake" --impure
+            else
+                # First run: darwin-rebuild ships inside the system it activates. Build
+                # that system from flake.lock and use its darwin-rebuild.
+                local system
+                system="$(nix build --no-link --print-out-paths --impure "$DOTFILES_DIR#darwinConfigurations.default.system")"
+                sudo "$system/sw/bin/darwin-rebuild" switch --flake "$flake" --impure
+            fi
+            use_nix_system_path
+            ;;
+        *) unsupported_os ;;
+    esac
+}
 
-    # Report missing required dependencies
+rollback_tools() {
+    case "$(uname -s)" in
+        Darwin) sudo darwin-rebuild switch --rollback ;;
+        *) unsupported_os ;;
+    esac
+    echo -e "${BLUE}💡 Runtimes: mise keeps old versions installed. Revert mise/.config/mise/ with git, then ./dotfiles.sh update${NC}"
+}
+
+# --- Shared steps ---
+
+# Everything here should exist once apply_tools has run (casks and mise come from
+# Homebrew via nix-darwin; the rest from nix/packages.nix).
+check_dependencies() {
+    local missing_deps=() tool
+    for tool in stow git zsh nvim tmux tig rg jq just gh tree-sitter shellcheck cmake \
+                luarocks starship gpg direnv mise claude docker; do
+        command -v "$tool" &> /dev/null || missing_deps+=("$tool")
+    done
+
     if [ ${#missing_deps[@]} -ne 0 ]; then
-        echo -e "${RED}❌ Missing required dependencies:${NC}"
-        # Tools declared in the Brewfile are installed by `./dotfiles.sh install`
-        # (which runs `brew bundle`); collect them and print one pointer instead of
-        # a separate `brew install X` per tool. Tools installed by other means keep
-        # their specific one-line install command.
-        local brew_missing=()
-        for dep in "${missing_deps[@]}"; do
-            case $dep in
-                stow|starship|git|zsh|luarocks|rg|jq|just|duckdb|nvim|tmux|tig|tree-sitter|gh|jj|shellcheck|uv|gpg|docker|cmake|claude|rustup)
-                    brew_missing+=("$dep")
-                    ;;
-                "docker-upgrade")
-                    echo -e "  ${RED}•${NC} Docker: brew upgrade --cask docker-desktop (requires version 28+)"
-                    ;;
-                "brew")
-                    echo -e "  ${RED}•${NC} Homebrew: /bin/bash -c \"\$($SECURE_CURL -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
-                    ;;
-                "gopls")
-                    echo -e "  ${RED}•${NC} gopls: go install golang.org/x/tools/gopls@latest"
-                    ;;
-                "nvm")
-                    echo -e "  ${RED}•${NC} NVM: mkdir -p \"$NVM_DIR\" && curl --proto '=https' --tlsv1.2 -o- -sSfL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | NVM_DIR=\"$NVM_DIR\" PROFILE=/dev/null bash"
-                    ;;
-                "gvm")
-                    echo -e "  ${RED}•${NC} GVM: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/moovweb/gvm/master/binscripts/gvm-installer | bash"
-                    ;;
-            esac
-        done
-
-        # All Brewfile-managed tools: one pointer to the command that installs them.
-        if [ ${#brew_missing[@]} -ne 0 ]; then
-            echo -e "  ${RED}•${NC} Homebrew packages (${brew_missing[*]}):"
-            echo -e "      run ${GREEN}./dotfiles.sh install${NC}  (installs the Brewfile via brew bundle)"
-        fi
-        echo ""
-        echo -e "${YELLOW}Install missing dependencies and try again.${NC}"
+        echo -e "${RED}❌ Missing: ${missing_deps[*]}${NC}"
+        echo -e "   They come from nix/packages.nix or nix/darwin.nix; run ${GREEN}./dotfiles.sh update${NC}."
+        echo -e "   Open a new shell first if you just installed Nix."
         exit 1
     fi
-
-    # Additional setup instructions
-    echo -e "${BLUE}💡 After installing dependencies, recommended setup:${NC}"
-    echo -e "  ${BLUE}•${NC} Install Node.js: nvm install --lts && nvm use --lts"
-    echo ""
 }
 
-install_brew_packages() {
-    local brewfile="$DOTFILES_DIR/Brewfile"
+# Stow refuses to replace a real file (a fresh Mac or CI runner often has a
+# ~/.gitconfig already). Rename each one stow reports to <file>.pre-dotfiles so the
+# link can go in, and say so. Usage: move_aside_conflicts <package> <target>
+move_aside_conflicts() {
+    local package="$1" target="$2" line file
+    stow --no --restow --dir="$DOTFILES_DIR" --target="$target" "$package" 2>&1 \
+        | while IFS= read -r line; do
+            [[ "$line" =~ 'over existing target (.+) since neither a link nor a directory' ]] || continue
+            file="$target/${match[1]}"
+            [[ -f "$file" && ! -L "$file" ]] || continue
+            mv "$file" "$file.pre-dotfiles"
+            echo -e "   ${YELLOW}⚠️  Moved existing $file to $file.pre-dotfiles${NC}"
+        done || true  # the dry run exits non-zero when it finds conflicts
+}
 
-    if ! command -v brew &> /dev/null; then
-        echo -e "${YELLOW}⚠️  Homebrew not found; skipping brew packages.${NC}"
-        echo -e "  ${BLUE}•${NC} Install Homebrew first, then re-run: $0 install"
-        return 1
-    fi
+# Run stow for every packages.config entry. Usage: stow_all --restow|--delete
+stow_all() {
+    local action="$1" entry package target
+    for entry in "${PACKAGES[@]}"; do
+        package="${entry%%:*}"
+        target="$HOME"
+        [[ "$entry" == *:* ]] && target="${entry#*:}"
+        if [[ ! -d "$DOTFILES_DIR/$package" ]]; then
+            echo -e "   ${YELLOW}⚠️  $package: no such package directory, skipping${NC}"
+            continue
+        fi
+        if [[ "$action" == "--delete" ]]; then
+            [[ -d "$target" ]] || continue
+        else
+            mkdir -p "$target"
+            move_aside_conflicts "$package" "$target"
+        fi
+        echo "   $package → $target"
+        stow "$action" --dir="$DOTFILES_DIR" --target="$target" "$package"
+    done
+}
 
-    if [[ ! -f "$brewfile" ]]; then
-        echo -e "${RED}❌ Brewfile not found at $brewfile${NC}"
-        return 1
-    fi
+link_dotfiles() {
+    # Pre-create so stow links the file, not the whole dir (which would make zsh
+    # write anything it puts in ~/.config/zsh into the repo).
+    mkdir -p "$HOME/.config/zsh"
+    echo -e "${YELLOW}🔗 Linking dotfiles...${NC}"
+    stow_all --restow
+    ensure_zshrc_loader
+}
 
-    echo -e "${BLUE}📦 Installing Homebrew packages from Brewfile...${NC}"
-    # brew bundle is idempotent: it installs anything missing and is a no-op otherwise.
-    if brew bundle --file="$brewfile"; then
-        echo -e "${GREEN}✅ Homebrew packages are up to date${NC}"
-        echo ""
-        return 0
-    else
-        echo -e "${RED}❌ Some Homebrew packages failed to install${NC}"
-        echo ""
-        return 1
-    fi
+# Run from $HOME so a project's mise.toml in the current directory doesn't apply.
+install_runtimes() {
+    echo -e "${BLUE}📦 Installing language runtimes (mise, from mise.lock)...${NC}"
+    (cd "$HOME" && mise install --locked --yes)
 }
 
 detect_ssh_keys() {
     echo -e "${BLUE}🔍 Scanning for SSH keys...${NC}"
 
     local ssh_keys=()
-    for key in ~/.ssh/id_*; do
+    for key in ~/.ssh/id_*(N); do
         # Check if file exists and is not a .pub file
         if [ -f "$key" ] && [ "$key" = "${key%.pub}" ]; then
             ssh_keys+=("$key")
@@ -568,7 +481,6 @@ configure_machine_keys() {
     # Create XDG config directories with secure permissions
     mkdir -p "$xdg_config/git" && chmod 700 "$xdg_config/git"
     mkdir -p "$xdg_config/ssh" && chmod 700 "$xdg_config/ssh"
-    mkdir -p "$xdg_config/gpg" && chmod 700 "$xdg_config/gpg"
     mkdir -p ~/.ssh/sockets && chmod 700 ~/.ssh/sockets  # For SSH connection multiplexing
 
     # Configure Git machine-specific settings
@@ -785,54 +697,35 @@ ensure_zshrc_loader() {
 }
 
 install_dotfiles() {
-    local skip_dep_check="${1:-false}"
-
     echo -e "${GREEN}🏠 Installing dotfiles...${NC}"
+    bootstrap_os
+    apply_tools
+    check_dependencies
+    link_dotfiles
 
-    if [[ "$skip_dep_check" != "true" ]]; then
-        # Install brew packages first so the dependency check below passes.
-        install_brew_packages
-        check_dependencies
+    if [[ "$DOTFILES_NONINTERACTIVE" == "1" ]]; then
+        echo ""
+        echo -e "${YELLOW}⏭️  Non-interactive: skipping Git identity, SSH/GPG keys, and hostname${NC}"
+    else
+        configure_identity || return 1
     fi
 
-    echo -e "${BLUE}📁 Using dotfiles directory: $DOTFILES_DIR${NC}"
+    # Install Tmux Plugin Manager (TPM) for session persistence
+    echo ""
+    source "$DOTFILES_DIR/shell/tmux.sh"
+    install_tmux_plugins
 
-    # Change to dotfiles directory
-    cd "$DOTFILES_DIR"
+    echo ""
+    install_runtimes
 
-    # Pre-create so stow links the file, not the whole dir (which would make zsh
-    # write anything it puts in ~/.config/zsh into the repo).
-    mkdir -p "$HOME/.config/zsh"
+    echo ""
+    echo -e "${GREEN}✅ Dotfiles installation complete!${NC}"
+    echo -e "${BLUE}🔄 Please restart your shell or run 'source ~/.zshrc' to apply changes${NC}"
+}
 
-    # Use stow to link each package directory
-    echo -e "${YELLOW}🔗 Stowing all dotfiles...${NC}"
-    for entry in "${PACKAGES[@]}"; do
-        # Parse package:target format
-        if [[ "$entry" == *":"* ]]; then
-            package="${entry%:*}"
-            target="${entry#*:}"
-            # Safe variable expansion in target path
-            target="${target/#\~/$HOME}"
-            target="${target//\$HOME/$HOME}"
-            target="${target//\$XDG_CONFIG_DIR/$XDG_CONFIG_DIR}"
-        else
-            package="$entry"
-            target="$HOME"
-        fi
-
-        if [ -d "$package" ]; then
-            echo "   Stowing $package to $target..."
-            mkdir -p "$target"
-            stow --restow --target="$target" "$package"
-        fi
-    done
-    ensure_zshrc_loader
-
-    # Link starship config
-    echo -e "${YELLOW}🔗 Linking starship config...${NC}"
-    mkdir -p ~/.config
-    ln -sf "$DOTFILES_DIR/misc/starship.toml" ~/.config/starship.toml
-
+# Prompt for this machine's Git identity, SSH/GPG keys, and hostname, and write the
+# machine-specific configs. Skipped by --non-interactive (CI, re-provisioning).
+configure_identity() {
     echo ""
     echo -e "${BLUE}🔐 Setting up SSH and GPG keys for this machine...${NC}"
     echo ""
@@ -880,27 +773,11 @@ install_dotfiles() {
 
     # Configure hostname
     configure_hostname
-
-    # Install Tmux Plugin Manager (TPM) for session persistence
-    echo ""
-    source "$DOTFILES_DIR/shell/tmux.sh"
-    install_tmux_plugins
-
-    echo ""
-    echo -e "${GREEN}✅ Dotfiles installation complete!${NC}"
-
-    # Update development environment versions
-    echo ""
-    update_environment
-
-    echo ""
-    echo -e "${BLUE}🔄 Please restart your shell or run 'source ~/.zshrc' to apply changes${NC}"
 }
 
 uninstall_dotfiles() {
     echo -e "${RED}🗑️  Uninstalling dotfiles...${NC}"
 
-    # Only check for stow for uninstall
     if ! command -v stow &> /dev/null; then
         echo -e "${RED}❌ GNU Stow is not installed. Cannot uninstall.${NC}"
         exit 1
@@ -921,65 +798,11 @@ uninstall_dotfiles() {
     fi
     echo ""
 
-    # Change to dotfiles directory
-    cd "$DOTFILES_DIR"
-
-    # Unstow all packages
-    echo -e "${YELLOW}🔗 Unstowing all dotfiles...${NC}"
-    for entry in "${PACKAGES[@]}"; do
-        # Parse package:target format
-        if [[ "$entry" == *":"* ]]; then
-            package="${entry%:*}"
-            target="${entry#*:}"
-            # Safe variable expansion in target path
-            target="${target/#\~/$HOME}"
-            target="${target//\$HOME/$HOME}"
-            target="${target//\$XDG_CONFIG_DIR/$XDG_CONFIG_DIR}"
-        else
-            package="$entry"
-            target="$HOME"
-        fi
-
-        if [ -d "$package" ]; then
-            echo "   Unstowing $package from $target..."
-            # Only unstow if target directory exists
-            if [ -d "$target" ]; then
-                stow --delete --target="$target" "$package" &>/dev/null || true
-            else
-                echo "      (target directory doesn't exist, skipping)"
-            fi
-        fi
-    done
-
-    # Fallback: manually remove any remaining symlinks that point to our dotfiles
-    echo -e "${YELLOW}🔗 Cleaning up any remaining symlinks...${NC}"
-    for package in "${PACKAGES[@]}"; do
-        if [ -d "$package" ]; then
-            find "$package" -type f | while read -r file; do
-                relative_path="${file#$package/}"
-                home_file="$HOME/$relative_path"
-
-                # Skip starship.toml as it's handled separately
-                if [[ "$relative_path" == "starship.toml" ]]; then
-                    continue
-                fi
-
-                if [ -L "$home_file" ]; then
-                    target=$(readlink "$home_file")
-                    if [[ "$target" == *"$DOTFILES_DIR"* ]]; then
-                        echo "   Removing $relative_path"
-                        rm -f "$home_file"
-                    fi
-                fi
-            done
-        fi
-    done
-
-    # Remove starship config
-    echo -e "${YELLOW}🔗 Removing starship config...${NC}"
-    rm -f ~/.config/starship.toml
+    echo -e "${YELLOW}🔗 Unlinking dotfiles...${NC}"
+    stow_all --delete
 
     echo -e "${GREEN}✅ Dotfiles uninstall complete!${NC}"
+    echo -e "${BLUE}💡 Nix tools stay installed; nix-darwin's uninstaller removes them:${NC} sudo nix run nix-darwin#darwin-uninstaller"
     echo -e "${BLUE}🔄 Please restart your shell to apply changes${NC}"
 }
 
@@ -994,17 +817,7 @@ show_status() {
     export XDG_CONFIG_DIR="$(get_xdg_config_dir)"
     export SHELL_DIR="$DOTFILES_DIR/shell"
 
-    # Load NVM if not already available and cache the result
-    if [[ "${DOTFILES_NVM_LOADED:-}" != "1" ]]; then
-        if command -v nvm &>/dev/null; then
-            export DOTFILES_NVM_LOADED=1
-        elif [[ -s "$NVM_DIR/nvm.sh" ]]; then
-            source "$NVM_DIR/nvm.sh" &>/dev/null
-            export DOTFILES_NVM_LOADED=1
-        fi
-    fi
-
-    # Load language modules to ensure correct PATH setup (especially for uv-managed Python)
+    # Load language modules so status sees the same PATH as a shell (mise shims)
     if [[ -f "$DOTFILES_DIR/shell/languages.sh" ]]; then
         source "$DOTFILES_DIR/shell/languages.sh" &>/dev/null || true
     fi
@@ -1020,243 +833,27 @@ show_status() {
     # Source the shell functions to get access to dotfiles_status
     source "$DOTFILES_DIR/shell/functions.sh"
 
-    # Call the unified status function
-    dotfiles_status
+    # Call the unified status function (non-zero if anything is missing)
+    local result=0
+    dotfiles_status || result=1
 
     echo ""
+    return $result
 }
 
 update_environment() {
-    echo -e "${GREEN}🔄 Updating Development Environment...${NC}"
-
-    # Set update mode for modules to install global packages
-    export DOTFILES_UPDATE_MODE=1
-
-    # Check and install brew-based tools
-    echo -e "${BLUE}🍺 Checking Homebrew tools...${NC}"
-
-    # Install anything declared in the Brewfile that's missing.
-    install_brew_packages
-
-    # Check for just
-    local JUST_VERSION=$(get_version_requirement "just")
-    if [[ -n "$JUST_VERSION" ]]; then
-        if ! command -v just &> /dev/null; then
-            echo -e "${YELLOW}⚠️  just not found, installing...${NC}"
-            if command -v brew &> /dev/null; then
-                brew install just
-                echo -e "${GREEN}✅ just installed successfully!${NC}"
-            else
-                echo -e "${RED}❌ Homebrew not found. Cannot install just.${NC}"
-            fi
-        else
-            local installed_just_version=$(just --version 2>/dev/null | awk '{print $2}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-            echo -e "${GREEN}✅ just $installed_just_version is already installed${NC}"
-
-            # Check if upgrade is available
-            local brew_outdated=$(brew outdated just 2>/dev/null)
-            if [[ -n "$brew_outdated" ]]; then
-                echo -e "${BLUE}📦 Upgrading just...${NC}"
-                brew upgrade just
-                echo -e "${GREEN}✅ just upgraded successfully!${NC}"
-            fi
-        fi
-    fi
-
-    # Check for duckdb
-    local DUCKDB_VERSION=$(get_version_requirement "duckdb")
-    if [[ -n "$DUCKDB_VERSION" ]]; then
-        if ! command -v duckdb &> /dev/null; then
-            echo -e "${YELLOW}⚠️  duckdb not found, installing...${NC}"
-            if command -v brew &> /dev/null; then
-                brew install duckdb
-                echo -e "${GREEN}✅ duckdb installed successfully!${NC}"
-            else
-                echo -e "${RED}❌ Homebrew not found. Cannot install duckdb.${NC}"
-            fi
-        else
-            local installed_duckdb_version=$(duckdb --version 2>/dev/null | awk '{print $1}' | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-            echo -e "${GREEN}✅ duckdb $installed_duckdb_version is already installed${NC}"
-
-            # Check if upgrade is available
-            local brew_outdated=$(brew outdated duckdb 2>/dev/null)
-            if [[ -n "$brew_outdated" ]]; then
-                echo -e "${BLUE}📦 Upgrading duckdb...${NC}"
-                brew upgrade duckdb
-                echo -e "${GREEN}✅ duckdb upgraded successfully!${NC}"
-            fi
-        fi
-    fi
-
+    echo -e "${GREEN}🔄 Converging to the lockfiles...${NC}"
+    bootstrap_os
+    apply_tools
     echo ""
-
-    # Update Node.js via NVM
-    local NODE_VERSION=$(get_version_requirement "node")
-    if [[ -n "$NODE_VERSION" ]]; then
-        # Ensure NVM is loaded
-        if [[ -s "$NVM_DIR/nvm.sh" ]]; then
-            source "$NVM_DIR/nvm.sh"
-
-            echo -e "${BLUE}📦 Installing Node.js $NODE_VERSION...${NC}"
-            nvm install "$NODE_VERSION"
-
-            echo -e "${BLUE}🔧 Setting Node.js $NODE_VERSION as default...${NC}"
-            nvm alias default "$NODE_VERSION"
-
-            # Install global npm packages
-            echo -e "${BLUE}📦 Installing global npm packages...${NC}"
-            if [[ -f "$DOTFILES_DIR/npm-globals/package.json" ]]; then
-                # Load utility functions for npm globals installation
-                source "$DOTFILES_DIR/shell/utils.sh"
-                install_npm_globals "$DOTFILES_DIR/npm-globals/package.json"
-            fi
-
-            echo -e "${GREEN}✅ Node.js environment updated!${NC}"
-        else
-            echo -e "${RED}❌ NVM not found. Please install NVM first.${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️  Node.js version not specified in versions.config${NC}"
-    fi
-
+    link_dotfiles
     echo ""
-
-    # Update Go via GVM
-    local GO_VERSION=$(get_version_requirement "go")
-    if [[ -n "$GO_VERSION" ]]; then
-        # Check if GVM is available
-        if [[ -s "$HOME/.gvm/scripts/gvm" ]]; then
-            # Temporarily disable strict mode for GVM compatibility
-            local saved_errexit="" saved_nounset="" saved_pipefail=""
-            [[ $- == *e* ]] && saved_errexit="e"
-            [[ $- == *u* ]] && saved_nounset="u"
-            [[ $- == *o* ]] && saved_pipefail="o pipefail"
-            set +euo pipefail
-            trap - ERR
-
-            # Source GVM once at the beginning to set up all functions and environment
-            source "$HOME/.gvm/scripts/gvm"
-
-            echo -e "${BLUE}📦 Installing Go $GO_VERSION...${NC}"
-            if gvm install "$GO_VERSION" --binary || gvm list | grep -q "$GO_VERSION"; then
-                # Check if version is already the default
-                if gvm list | grep -q "=> $GO_VERSION"; then
-                    echo -e "${GREEN}✅ Go $GO_VERSION is already active and set as default${NC}"
-                else
-                    echo -e "${BLUE}🔧 Setting Go $GO_VERSION as default...${NC}"
-                    if gvm use "$GO_VERSION" --default; then
-                        echo -e "${GREEN}✅ Go environment updated!${NC}"
-                    else
-                        echo -e "${RED}❌ Failed to set Go $GO_VERSION as default${NC}"
-                        # Restore strict mode and error trap before returning
-                        [[ -n "$saved_errexit" ]] && set -e
-                        [[ -n "$saved_nounset" ]] && set -u
-                        [[ -n "$saved_pipefail" ]] && set -o pipefail
-                        trap 'echo "❌ Installation failed at line $LINENO" >&2; exit 1' ERR
-                        return 1
-                    fi
-                fi
-            else
-                echo -e "${RED}❌ Failed to install Go $GO_VERSION${NC}"
-                # Restore strict mode and error trap before returning
-                [[ -n "$saved_errexit" ]] && set -e
-                [[ -n "$saved_nounset" ]] && set -u
-                [[ -n "$saved_pipefail" ]] && set -o pipefail
-                trap 'echo "❌ Installation failed at line $LINENO: $BASH_COMMAND" >&2; exit 1' ERR
-                return 1
-            fi
-
-            # Restore strict mode and error trap
-            [[ -n "$saved_errexit" ]] && set -e
-            [[ -n "$saved_nounset" ]] && set -u
-            [[ -n "$saved_pipefail" ]] && set -o pipefail
-            trap 'echo "❌ Installation failed at line $LINENO: $BASH_COMMAND" >&2; exit 1' ERR
-        else
-            echo -e "${RED}❌ GVM not found. Please install GVM first.${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️  Go version not specified in versions.config${NC}"
-    fi
-
-    echo ""
-
-    # Update/Install gopls (Go language server)
-    local GOPLS_VERSION=$(get_version_requirement "gopls")
-    if [[ -n "$GOPLS_VERSION" ]]; then
-        if command -v go &> /dev/null; then
-            if command -v gopls &> /dev/null; then
-                local installed_gopls_version=$(gopls version 2>/dev/null | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1 | sed 's/v//')
-                echo -e "${GREEN}✅ gopls $installed_gopls_version is already installed${NC}"
-                echo -e "${BLUE}📦 Updating gopls to latest version...${NC}"
-                go install golang.org/x/tools/gopls@latest
-                echo -e "${GREEN}✅ gopls updated successfully!${NC}"
-            else
-                echo -e "${YELLOW}⚠️  gopls not found, installing...${NC}"
-                go install golang.org/x/tools/gopls@latest
-                echo -e "${GREEN}✅ gopls installed successfully!${NC}"
-            fi
-        else
-            echo -e "${RED}❌ Go not found. Cannot install gopls.${NC}"
-            echo -e "${BLUE}💡 Install Go first using: ./dotfiles.sh update${NC}"
-        fi
-    fi
-
-    echo ""
-
-    # Update/Install uv
-    local UV_VERSION=$(get_version_requirement "uv")
-    if [[ -n "$UV_VERSION" ]]; then
-        if command -v uv &> /dev/null; then
-            local installed_uv_version=$(uv --version 2>/dev/null | awk '{print $2}' || echo "unknown")
-            if [[ "$installed_uv_version" != "unknown" ]]; then
-                echo -e "${BLUE}📦 uv $installed_uv_version is already installed${NC}"
-                echo -e "${BLUE}💡 To update uv, run: brew upgrade uv${NC}"
-            fi
-        else
-            echo -e "${YELLOW}⚠️  uv not found${NC}"
-            echo -e "${BLUE}💡 Install with: brew install uv  (or ./dotfiles.sh update)${NC}"
-        fi
-    fi
-
-    echo ""
-
-    # Update/Install Python via uv
-    local PYTHON_VERSION=$(get_version_requirement "python")
-    if [[ -n "$PYTHON_VERSION" ]]; then
-        if command -v uv &> /dev/null; then
-            echo -e "${BLUE}📦 Checking Python $PYTHON_VERSION via uv...${NC}"
-
-            # Check if Python version is already installed via uv
-            if uv python list 2>/dev/null | grep -q "cpython-$PYTHON_VERSION"; then
-                echo -e "${GREEN}✅ Python $PYTHON_VERSION is already installed via uv${NC}"
-            else
-                echo -e "${BLUE}📦 Installing Python $PYTHON_VERSION via uv...${NC}"
-                if uv python install "$PYTHON_VERSION"; then
-                    echo -e "${GREEN}✅ Python $PYTHON_VERSION installed successfully!${NC}"
-                else
-                    echo -e "${RED}❌ Failed to install Python $PYTHON_VERSION${NC}"
-                fi
-            fi
-
-            # Show all installed Python versions
-            echo -e "${BLUE}📋 Installed Python versions:${NC}"
-            uv python list 2>/dev/null || echo "  No Python versions found"
-        else
-            echo -e "${RED}❌ uv not found. Cannot manage Python versions.${NC}"
-            echo -e "${BLUE}💡 Install uv first: brew install uv  (or ./dotfiles.sh update)${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️  Python version not specified in versions.config${NC}"
-    fi
-
+    install_runtimes
     echo ""
 
     # Update tmux plugins
     source "$DOTFILES_DIR/shell/tmux.sh"
     update_tmux_plugins
-
-    echo ""
-
     echo ""
 
     # Show SSH and security status
@@ -1287,125 +884,40 @@ update_environment() {
     fi
 
     echo ""
-
-    # Clean up update mode
-    unset DOTFILES_UPDATE_MODE
 }
 
-# Record a tool:version pin in versions.config (replace existing line or append).
-set_version_pin() {
-    local tool="$1" ver="$2"
-    local versions_file="$DOTFILES_DIR/versions.config"
-    [[ -z "$ver" ]] && return 0
-    # Escape sed metacharacters defensively (tool/ver come from a fixed list, but never
-    # feed unescaped data into a sed pattern/replacement).
-    local tool_re ver_rep
-    tool_re=$(printf '%s' "$tool" | sed 's/[.[*^$/]/\\&/g')
-    ver_rep=$(printf '%s' "$ver" | sed 's/[&/|]/\\&/g')
-    if grep -qE "^${tool}:" "$versions_file" 2>/dev/null; then
-        sed -i '' "s|^${tool_re}:.*|${tool}:${ver_rep}|" "$versions_file"
-    else
-        printf '%s:%s\n' "$tool" "$ver" >> "$versions_file"
-    fi
-    echo -e "  ${BLUE}📌${NC} versions.config: ${tool} → ${ver}"
-}
-
-# Upgrade everything to the latest available versions AND record the new versions in
-# versions.config. Contrast with `update`, which converges TO the pinned versions.
-# Best-effort: strict mode is relaxed so one failing step doesn't abort the rest.
+# Move the lockfiles to the latest versions, then apply them. Contrast with `update`,
+# which converges TO the lockfiles. Best-effort: strict mode is relaxed so one failing
+# step doesn't abort the rest. Review and commit the lockfile changes afterwards.
 upgrade_environment() {
     echo -e "${GREEN}⬆️  Upgrading everything to latest...${NC}"
     echo ""
+    bootstrap_os
 
     # Relax strict mode + ERR trap for the duration (restored at the end).
     set +e +u +o pipefail
     trap - ERR
 
-    # --- Homebrew: install missing Brewfile packages, then upgrade everything ---
-    if command -v brew &> /dev/null; then
-        echo -e "${BLUE}🍺 Homebrew: installing Brewfile + upgrading all packages...${NC}"
-        install_brew_packages
-        brew update && brew upgrade
-    else
-        echo -e "${YELLOW}⚠️  Homebrew not found; skipping${NC}"
+    # --- Nix tools: new nixpkgs/nix-darwin revisions, then show what changed ---
+    local before
+    before="$(readlink -f /run/current-system 2>/dev/null)"
+    echo -e "${BLUE}❄️  Nix: updating flake.lock...${NC}"
+    (cd "$DOTFILES_DIR" && nix flake update)
+    apply_tools
+    if [[ -n "$before" ]]; then
+        echo -e "${BLUE}📋 Changed packages:${NC}"
+        nix store diff-closures "$before" /run/current-system
     fi
     echo ""
 
-    # --- Rust toolchains ---
-    if command -v rustup &> /dev/null; then
-        echo -e "${BLUE}🦀 Updating Rust toolchains...${NC}"
-        rustup update
-    fi
+    # --- Language runtimes: newest within each line in mise's config, then relock ---
+    echo -e "${BLUE}📦 mise: upgrading runtimes and rewriting mise.lock...${NC}"
+    (cd "$HOME" && mise upgrade --yes && mise lock --global)
     echo ""
 
-    # --- Node: latest LTS via nvm ---
-    if [[ -s "$NVM_DIR/nvm.sh" ]]; then
-        echo -e "${BLUE}📦 Node: installing latest LTS...${NC}"
-        source "$NVM_DIR/nvm.sh"
-        if nvm install --lts; then
-            nvm alias default 'lts/*' >/dev/null 2>&1
-            set_version_pin node "$(nvm version 'lts/*' 2>/dev/null)"   # e.g. v22.11.0
-        fi
-    fi
-    echo ""
-
-    # --- Go: latest stable via gvm ---
-    if [[ -s "$HOME/.gvm/scripts/gvm" ]]; then
-        echo -e "${BLUE}📦 Go: installing latest stable...${NC}"
-        source "$HOME/.gvm/scripts/gvm"
-        local go_latest
-        # Filter pre-release/release.* LINES first, then extract — otherwise a regex
-        # like go1.27rc1 gets truncated to go1.27 (a nonexistent release) and slips past.
-        go_latest="$(gvm listall 2>/dev/null | grep -vE 'beta|rc|release\.' | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -V | tail -1)"
-        if [[ -n "$go_latest" ]] && gvm install "$go_latest" --binary; then
-            gvm use "$go_latest" --default >/dev/null 2>&1
-            set_version_pin go "$go_latest"
-        else
-            echo -e "  ${YELLOW}⚠️  Could not determine/install latest Go${NC}"
-        fi
-    fi
-    echo ""
-
-    # --- gopls: latest (tracks the Go toolchain) ---
-    if command -v go &> /dev/null; then
-        echo -e "${BLUE}📦 gopls: installing latest...${NC}"
-        if go install golang.org/x/tools/gopls@latest; then
-            set_version_pin gopls "$(gopls version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/v//')"
-        fi
-    fi
-    echo ""
-
-    # --- Python: latest stable minor via uv (+ record uv's own version) ---
-    if command -v uv &> /dev/null; then
-        echo -e "${BLUE}🐍 Python: installing latest stable via uv...${NC}"
-        local py_latest
-        # Only stable cpython: a release is "cpython-3.14.6-" (trailing dash), whereas
-        # pre-releases are "cpython-3.15.0b3-" and variants are "cpython-3.14.6+freethreaded".
-        # Requiring the dash right after the patch number excludes both.
-        py_latest="$(uv python list 2>/dev/null | grep -oE 'cpython-3\.[0-9]+\.[0-9]+-' | grep -oE '3\.[0-9]+' | sort -V -u | tail -1)"
-        if [[ -n "$py_latest" ]] && uv python install "$py_latest"; then
-            set_version_pin python "$py_latest"
-        fi
-        set_version_pin uv "$(uv --version 2>/dev/null | awk '{print $2}')"
-    fi
-    echo ""
-
-    # --- Homebrew tool floors: record the now-installed versions ---
-    echo -e "${BLUE}📌 Recording installed Homebrew tool versions...${NC}"
-    local t ver
-    for t in git zsh stow brew just docker nvim tmux tig starship jq rg luarocks gpg duckdb jj gh delta cmake claude rustup; do
-        grep -qE "^${t}:" "$DOTFILES_DIR/versions.config" 2>/dev/null || continue
-        command -v "$t" &> /dev/null || continue
-        case "$t" in
-            just|duckdb) ver="$($t --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" ;;
-            tmux)        ver="$(tmux -V 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
-            brew)        ver="$(brew --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
-            nvim)        ver="$(nvim --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
-            zsh|stow|git|docker) ver="$($t --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)" ;;
-            *)           ver="$($t --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)" ;;
-        esac
-        set_version_pin "$t" "$ver"
-    done
+    # --- Homebrew: mise, casks, and anything installed by hand (not pinned) ---
+    echo -e "${BLUE}🍺 Homebrew: upgrading...${NC}"
+    brew update && brew upgrade --yes  # Homebrew 7 asks before upgrading by default
     echo ""
 
     # --- Neovim plugins (treesitter stays commit-pinned) ---
@@ -1420,8 +932,20 @@ upgrade_environment() {
     trap 'echo "❌ Installation failed at line $LINENO" >&2; exit 1' ERR
 
     echo -e "${GREEN}✅ Upgrade complete.${NC}"
-    echo -e "${BLUE}💡 Review the new pins before committing:${NC} git diff versions.config nvim/lazy-lock.json"
+    echo -e "${BLUE}💡 Review and commit the new pins:${NC} git diff flake.lock mise/ nvim/lazy-lock.json"
 }
+
+# Flags may appear anywhere; strip them before dispatching on the command.
+# DOTFILES_NONINTERACTIVE=1 in the environment works too (e.g. in CI).
+DOTFILES_NONINTERACTIVE="${DOTFILES_NONINTERACTIVE:-0}"
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --non-interactive) DOTFILES_NONINTERACTIVE=1 ;;
+        *) args+=("$arg") ;;
+    esac
+done
+set -- "${args[@]}"
 
 # Main script logic
 case "${1:-help}" in
@@ -1434,23 +958,20 @@ case "${1:-help}" in
     "reinstall")
         uninstall_dotfiles
         echo ""
-        # Install brew packages first so the dependency check below passes.
-        install_brew_packages
-        # Enable auto-install for reinstall to avoid blocking on gopls/uv
-        check_dependencies true
-        if [[ $? -ne 0 ]]; then
-            exit 1
-        fi
-        install_dotfiles true  # Skip dependency check since we just did it
+        install_dotfiles
         ;;
     "status")
-        show_status
+        # `|| exit 1`: a failing status is a report, not an install error (skip the ERR trap)
+        show_status || exit 1
         ;;
     "update")
         update_environment
         ;;
     "upgrade")
         upgrade_environment
+        ;;
+    "rollback")
+        rollback_tools
         ;;
     "help"|"-h"|"--help")
         show_help

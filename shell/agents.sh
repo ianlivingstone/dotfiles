@@ -65,17 +65,6 @@ start_gpg_agent() {
         return 0
     fi
 
-    # Set up machine-specific GPG configuration
-    local xdg_config="$(get_xdg_config_dir)"
-    if [[ -f "$xdg_config/gpg/machine.config" ]]; then
-        # Create symlink to machine-specific GPG config if it doesn't exist
-        local gpg_home="${GNUPGHOME:-$HOME/.gnupg}"
-        if [[ ! -f "$gpg_home/gpg.conf" ]] || [[ ! -L "$gpg_home/gpg.conf" ]]; then
-            mkdir -p "$gpg_home"
-            ln -sf "$xdg_config/gpg/machine.config" "$gpg_home/gpg.conf"
-        fi
-    fi
-
     # Check if gpg-agent is running and responsive
     if pgrep -x "gpg-agent" > /dev/null && gpg-connect-agent --quiet /bye &>/dev/null; then
         export DOTFILES_GPG_AGENT_STARTED=1

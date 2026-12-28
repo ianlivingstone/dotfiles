@@ -1,227 +1,147 @@
-# Dotfiles Project Context for Claude
+# Dotfiles
 
-This is a bash/shell-based dotfiles management system for macOS using GNU Stow.
+Personal dotfiles for macOS (Ubuntu planned), managed with GNU Stow. Migration to
+Nix + mise is in progress: see `docs/plans/2026-12-nix-migration.md`.
 
-## Quick Reference
+## Who owns what
 
-- **Language**: Bash/Zsh shell scripts
-- **Platform**: macOS (Darwin)
-- **Package Manager**: GNU Stow for symlink management
-- **Security**: GPG signing required, SSH key validation
-- **Architecture**: Distributed docs in docs/ and component AGENTS.md files
+Each tool has exactly one owner.
 
-## Repository Navigation
+| Thing | Owner | Where |
+|---|---|---|
+| General CLI tools (git, gpg, nvim, tmux, rg, jq, gh, direnv, …) | Nix | `nix/packages.nix` (gnupg 2.5: `nix/gnupg.nix`) |
+| Language runtimes + their tools (node, go, python, rust, gopls, uv, duckdb, npm tools) | mise | `mise/.config/mise/config.toml` (prefixes) + `mise.lock` (exact) |
+| GUI apps (claude-code, docker-desktop) + mise's binary on macOS | Homebrew, declared in nix-darwin | `homebrew.*` in `nix/darwin.nix` |
+| Every file in `$HOME` | GNU Stow | package dirs + `packages.config` |
+| Personal / machine data (identity, keys, hostname) | `dotfiles.sh install` prompts | `~/.config/{git,ssh}/machine.config`, `~/.gnupg/*.conf` |
 
-**Core files:**
-- `dotfiles.sh` - Main management script (install, status, update, reinstall)
-- `packages.config` - Package list with target locations
-- `versions.config` - Version requirements for all tools
+Tie-breaker for anything new: a file a human edits → Stow package; a runtime or
+something installed via `go install`/`npm i -g`/`cargo install`/`uv tool` → mise; any
+other program → Nix; a GUI app → cask. `nix/checks/owner-overlap.sh` fails if a tool
+has two owners. Formulas you `brew install` by hand outside these lists are yours.
 
-**Documentation:**
-- `README.md` - User documentation and features
-- `ARCHITECTURE.md` - High-level design principles
-- **`docs/`** - Detailed development guides (READ THIS FOR DETAILS)
-- `[component]/AGENTS.md` - Component-specific implementation
+## Hard rules
 
-**For detailed information:**
-- Read ARCHITECTURE.md FIRST for design principles
-- Read docs/ files for specific topics (see decision tree below)
-- Read component AGENTS.md for implementation details
+- Never commit personal data (names, emails, keys, hostnames). It goes in
+  `~/.config/*/machine.config`, written by `install`. The same applies to `.nix` files
+  (the Nix store is world-readable) and `mise.toml`.
+- Never run `git add` or `git commit` yourself; the settings deny them. The user
+  stages; `/commit` (`claude-code/commands/commit.sh`) generates and GPG-signs the
+  commit. Don't work around the deny with `git -C`, wrappers, etc.
+- Stow packages must never reference `/nix/store/...`; find binaries via `PATH`.
+- No home-manager: Stow owns `$HOME`.
+- Quote variables. Use `curl --proto '=https' --tlsv1.2`. No `eval` on input.
 
-## Finding Information - Decision Tree
+## Shell code
 
-### Adding New Features
-**→ Read:** `docs/development/adding-features.md` (CRITICAL - has feature integration checklist)
-**→ Use:** product-manager agent for planning
-**→ Use:** architecture-assistant agent for design
+- `dotfiles.sh` and everything in `shell/` is **zsh**, not bash: arrays are 1-indexed,
+  check syntax with `zsh -n` (shellcheck can't parse zsh). Only
+  `claude-code/commands/commit.sh`, `nix/checks/*.sh`, and `justfile` recipes are
+  bash.
+- `dotfiles.sh` runs with `set -euo pipefail` + an ERR trap. Sourced `shell/*.sh`
+  modules must never `set -e`/`exit` — a failure would kill the user's shell. See
+  `shell/AGENTS.md`.
+- Prompts in `dotfiles.sh` read from `/dev/tty` and fall back to a default when there's
+  no TTY; follow the existing pattern. `--non-interactive` skips identity/key/hostname
+  prompts entirely.
+- Permission checks use BSD `stat -f %A` with GNU `stat -c %a` as fallback. Startup
+  security checks (`shell/security.sh`) only warn; keep them non-blocking.
 
-### GNU Stow Packages
-**→ Read:** `docs/development/package-management.md`
-**→ Use:** architecture-assistant agent
+## How Stow is used here
 
-### Shell Scripts
-**→ Read:** `docs/development/shell-patterns.md`
-**→ Read:** `shell/AGENTS.md`
-**→ Use:** shell-validator agent
+- `packages.config` lines are `package[:target]`. Targets expand only `~`, `$HOME`,
+  and `$XDG_CONFIG_DIR` (literal replacement); any other variable passes through as-is.
+- `shell/` is not a Stow package. The stowed `~/.config/zsh/dotfiles.zsh` resolves its
+  own symlink to find the repo and sources `shell/*.sh` from the checkout, so shell
+  edits apply to new shells immediately — and moving the repo breaks startup until
+  you re-stow.
+- Stow folds a directory into a single symlink when the target dir doesn't exist yet,
+  so tools then write into the repo through it (`~/.claude/commands`,
+  `~/.claude/skills`, `~/.config/nvim`, `~/.config/mise` — on purpose, so
+  `mise.lock` and `locks/` get committed). `install` pre-creates `~/.config/zsh` to
+  avoid this; `claude-code/skills/synced/` is gitignored for the same reason. For a
+  new package whose target is runtime-writable, pre-create the dir or gitignore it.
+- `.stowrc` ignores `*.md`, so `AGENTS.md`/`README.md` are never linked — except
+  inside a folded dir, where everything shows up. Don't put docs in
+  `claude-code/commands` (each `.md` there becomes a slash command).
+- Editing an already-stowed file needs no reinstall. `reinstall` is a full
+  `uninstall` + `install`: it re-prompts and regenerates machine configs.
+- To retire a package, run `./dotfiles.sh uninstall` (or `stow -D`) *before* removing
+  its line from `packages.config`, or its symlinks are left behind.
 
-### Security
-**→ Read:** `docs/security/patterns.md`
-**→ Read:** `docs/security/multi-machine.md`
-**→ Use:** security-auditor agent
+## Generated, not stowed
 
-### Testing/Debugging
-**→ Read:** `docs/development/testing-debugging.md`
+- GnuPG has no include directive, so `install` writes `~/.gnupg/gpg.conf` (the
+  `gnupg/gpg.conf` template + `default-key`) and generates `~/.gnupg/gpg-agent.conf`
+  (curses/tty pinentry so prompts work in tmux and over SSH — don't switch to
+  `pinentry-mac` without testing tmux). `gnupg/gpg-agent.conf` is reference only.
+- `install` regenerates `~/.config/git/machine.config`, `~/.config/ssh/machine.config`,
+  and both GnuPG files from scratch each run; hand edits there are lost.
 
-### dotfiles.sh Commands
-**→ Read:** `docs/reference/dotfiles-commands.md`
+## Claude Code config in this repo
 
-### Version Management
-**→ Read:** `docs/development/version-management.md`
-**→ Read:** `shell/AGENTS.md`
+- `claude-code/` is stowed to `~/.claude` (global config: `settings.json`, `/commit`).
+- `.claude/` is this repo's project config and is not stowed. `settings.local.json`
+  is gitignored.
+- Hooks receive the tool call as JSON on stdin; read paths with
+  `jq -r '.tool_input.file_path'`. Matchers filter by tool name only.
 
-### macOS Patterns
-**→ Read:** `docs/development/macos-patterns.md`
+## Commands and checks
 
-### Claude Code Integration
-**→ Read:** `docs/development/claude-code-integration.md`
-
-### Architecture & Design
-**→ Read:** `docs/architecture/overview.md`
-**→ Read:** `ARCHITECTURE.md`
-
-### Security Auditing
-**→ Read:** `docs/security/auditing.md`
-**→ Use:** security-auditor agent
-
-## Essential Rules (NEVER violate these)
-
-### Security
-- **NEVER** commit credentials, API keys, or personal data
-- **NEVER** run `git add` in any form (user stages changes)
-- **ALWAYS** use machine.config in ~/.config/ for personal data
-- **ALWAYS** validate file permissions (600 for keys, 700 for sensitive dirs)
-- **ALWAYS** use secure curl: `curl --proto '=https' --tlsv1.2`
-- **ALWAYS** quote variables in shell scripts: `"$variable"`
-
-### Architecture
-- **MUST** use GNU Stow for package management
-- **MUST** separate machine-specific from shared configs
-- **MUST** use native tool includes for layering (Git [include], SSH Include)
-- **MUST** update install/reinstall/update workflows when adding features
-
-### Documentation
-- **MUST** update docs/ when changing patterns
-- **MUST** update component AGENTS.md for component changes
-- **MUST** follow Agent Rules specification (RFC 2119, imperative statements)
-- **MUST** verify links work after changes
-
-### Development
-- **ALWAYS** quote variables: `"$variable"`
-- **ALWAYS** validate user input before use
-- **ALWAYS** check dependencies exist: `command -v tool`
-- **ALWAYS** test install → reinstall → update cycle
-- **NEVER** use eval with user input
-- **NEVER** hardcode credentials or personal data
-
-## Key Commands
+Two entry points: `dotfiles` manages the machine from any directory (an alias for
+`./dotfiles.sh`, defined in `shell/functions.sh`); `just` is for working on this repo
+(`just --list`), and CI runs the same recipes.
 
 ```bash
-./dotfiles.sh status          # Check installation & version compliance
-./dotfiles.sh install         # Initial installation (prompts for identity)
-./dotfiles.sh reinstall       # Safe way to test package changes
-./dotfiles.sh update          # Update Node.js, Go to versions.config
-./dotfiles.sh uninstall       # Remove all symlinks
+dotfiles install [--non-interactive]   # Nix tools, links, identity/keys, runtimes
+dotfiles status                        # exits 1 if a link/tool/runtime is missing
+dotfiles update | upgrade | rollback | reinstall | uninstall
+just check                             # before committing: lint + lock (= CI's check job)
+just lint | lock                       # flake checks + macOS eval | mise.lock in sync
+just build                             # build the macOS system without applying it
+just test-install                      # CI's fresh-install test; changes this machine
+just test-macos [branch]               # run that test on GitHub
 ```
 
-## Machine-Specific Configuration Pattern
+- The alias exists once the shell config is linked; before that (a brand-new
+  machine), run `./dotfiles.sh install`.
+- Machine logic lives in `dotfiles.sh`; recipes only call it (`test-install`).
+- Workflows call recipes, never inline commands, always via the pinned just:
+  `nix run --inputs-from . nixpkgs#just -- <recipe>`.
+- Recipes are bash: CI's Ubuntu runners have no zsh.
+- A bug that CI or a fresh install could have caught gets a check: in
+  `nix/checks/` for repo content, in `status` for an installed machine.
 
-**MUST store personal data in XDG directories, NEVER in repository:**
-- Git identity: `~/.config/git/machine.config`
-- SSH keys: `~/.config/ssh/machine.config`
-- Shell env vars / personal paths: `~/.zshrc` (real, untracked file; it sources the stowed `~/.config/zsh/dotfiles.zsh`)
-- GPG keys: Referenced in git machine.config
+## Nix (macOS: nix-darwin)
 
-**MUST use native tool includes:**
-- Git: `[include] path = ~/.config/git/machine.config`
-- SSH: `Include ~/.config/ssh/machine.config`
+- Apply: `./dotfiles.sh update` (runs `sudo darwin-rebuild switch --flake .#default
+  --impure`; `--impure` reads `SUDO_USER`/`USER` so no username is committed). Build without
+  applying: `nix build --impure .#darwinConfigurations.default.system`. Undo:
+  `./dotfiles.sh rollback`. Flakes only see files git tracks: stage new files first.
+- nix-darwin does **not** manage `/etc/zshrc`/`zshenv`/`bashrc` (Apple's key bindings
+  and history settings stay); `shell/core.sh` adds `/run/current-system/sw/bin` and its
+  zsh completions instead.
+- Large binaries in `/nix/store` start slowly on macOS (the launch security check is
+  re-run every time; ~150 ms for mise's 180 MB), which is why mise comes from Homebrew.
+  Every Nix binary pays a one-time check after an update.
+- Shell-init caches can't use mtimes for Nix tools (store files are dated 1970); use
+  `source_cached_init` in `shell/utils.sh`, which keys on the resolved path.
 
-**MUST ensure in .gitignore:**
-- `.config/git/machine.config`
-- `.config/ssh/machine.config`
-- `~/.ssh/id_*`
-- `~/.gnupg/`
+## mise
 
-## Sub-Agent Coordination
-
-Repository includes four specialized agents (see `.claude/agents/README.md`):
-
-**product-manager**: Feature planning, UX oversight, workflow integration
-- Use when: Adding features, planning changes, reviewing UX
-- Reads: docs/development/adding-features.md
-
-**architecture-assistant**: Code architecture decisions
-- Use when: Designing packages, organizing code, structural changes
-- Reads: docs/architecture/overview.md, docs/development/package-management.md
-
-**shell-validator**: Bash/zsh validation
-- Use when: Writing/reviewing shell scripts
-- Reads: docs/development/shell-patterns.md, docs/security/patterns.md
-
-**security-auditor**: Security scanning
-- Use when: Security reviews, auditing code
-- Reads: docs/security/patterns.md, docs/security/auditing.md
-
-## Documentation Architecture
-
-**CLAUDE.md (this file, 200 lines):**
-- Quick reference and navigation
-- Essential rules
-- Decision tree for finding information
-
-**docs/ (detailed, task-oriented):**
-- Comprehensive development patterns (100-200 lines per file)
-- Security guidelines with examples
-- Architecture deep-dives
-- Testing strategies
-
-**ARCHITECTURE.md:**
-- High-level design principles
-- Why architectural choices were made
-- Component relationships
-
-**Component AGENTS.md:**
-- Component-specific implementation
-- Integration points
-- Technical details
-
-For more on documentation strategy: `docs/architecture/documentation-strategy.md`
-
-## Quick Start for Common Tasks
-
-**Commit changes:**
-
-> Claude must NOT run `git add` or `git commit` **directly** — the project and global
-> `settings.json` deny them (plus force-push), so Claude can't commit ad-hoc. The ONE
-> **sanctioned** commit path is the `/commit` skill, which runs
-> `claude-code/commands/commit.sh`: it checks GPG, generates the message, and creates a
-> **signed** commit. The script runs `git commit` in a subprocess, which is allowed by
-> design (the deny only intercepts top-level Bash commands). Do not hand-roll other
-> bypasses (`git -C`, awk/python wrappers) to commit.
-
-1. Claude makes the file changes.
-2. USER stages what to include: `git add <files>`.
-3. Run `/commit` (or `./claude-code/commands/commit.sh ai`) — it generates and signs the commit.
-
-**Commit message conventions** (built into commit.sh; full guide `claude-code/commands/commit.md`):
-- Imperative mood: "Add feature" not "Added feature"
-- Subject: 50-72 chars, specific ("Add gopls config", not "Update files")
-- Footer: Claude Code attribution + `Co-Authored-By` trailer
-
-**Add new package:**
-1. Create package directory: `mkdir mypackage`
-2. Mirror target structure: `mypackage/.config/mypackage/config.yml`
-3. Add to packages.config: `echo "mypackage" >> packages.config`
-4. Test: `./dotfiles.sh status && ./dotfiles.sh reinstall`
-
-**Modify existing package:**
-1. Edit files in package directory
-2. Reinstall: `./dotfiles.sh reinstall`
-3. Verify changes applied
-
-**Test changes:**
-```bash
-./dotfiles.sh status        # See what would change
-./dotfiles.sh reinstall     # Apply changes
-./dotfiles.sh status        # Verify properly stowed
-```
-
-## Cross-References
-
-- **README.md** - User documentation
-- **ARCHITECTURE.md** - Design principles
-- **docs/README.md** - How to use docs/
-- **docs/development/adding-features.md** - Feature integration (START HERE for new features)
-- **docs/reference/quick-start.md** - Quick start guide
-- **.claude/agents/README.md** - Sub-agent documentation
-
-This project prioritizes security, performance, and maintainability in a bash/macOS environment using GNU Stow for configuration management.
+- Config holds version *prefixes* (`node = "24"`); `mise.lock` pins exact versions
+  for macOS and Linux. `update` runs `mise install --locked`; `upgrade` runs
+  `mise upgrade` + `mise lock --global`. Bump a major line by editing the prefix.
+- Exact pins are needed where a prefix can't resolve: `rust` (rustup toolchains) and
+  `npm:eslint` (every 9.x is marked deprecated on npm).
+- Run mise commands from `$HOME` (or with `-C ~`) so a project's `mise.toml` doesn't
+  change what gets locked. CI checks the lock is in sync (`mise lock --global --dry-run`).
+- `GOBIN` is `~/go/bin` (mise `[env]`), appended to PATH in `shell/mise.sh`. mise's
+  default (the Go version's own dir) hides tools from projects pinned to another Go
+  version and is wiped when mise reinstalls that version.
+- Projects' version files (`.nvmrc`, `.go-version`, `go.mod`, …) are honored but not
+  locked (`lockfile_idiomatic_version_files = false`); otherwise installing one under
+  `$HOME` writes its version into the global `mise.lock`.
+- Shims are on PATH for every shell; interactive shells also `mise activate`, which
+  `dotfiles.zsh` does *last* — its hooks fire on every `cd`, and modules `cd` while
+  loading.

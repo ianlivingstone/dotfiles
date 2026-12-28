@@ -54,7 +54,7 @@ load_config() {
 # Prepend directory to PATH, moving it to the front if already present.
 # Moving (not skipping) matters in nested shells (tmux panes, subshells): they
 # inherit PATH, then `brew shellenv` re-prepends /opt/homebrew/bin, which would
-# otherwise shadow version-managed tools (gvm go, nvm node, cargo).
+# otherwise shadow version-managed tools (mise's node, go, python, cargo).
 # Usage: add_to_path /path/to/directory
 add_to_path() {
     local dir_path="$1"
@@ -66,100 +66,37 @@ add_to_path() {
     export PATH="$dir_path${rest:+:$rest}"
 }
 
+# Source a tool's shell init script (`starship init zsh`, `direnv hook zsh`), cached so
+# startup doesn't fork the tool every time. The cache is keyed on the tool's resolved
+# binary path as well as its mtime: everything in /nix/store has a 1970 mtime, so for
+# Nix-installed tools an update shows up only as a new path.
+# Usage: source_cached_init <name> <command> [args...]
+source_cached_init() {
+    local name="$1"; shift
+    local bin="${commands[$1]:A}"
+    [[ -n "$bin" ]] || return 1
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/${name}_init.zsh"
+    local first_line=""
+    [[ -s "$cache" ]] && read -r first_line < "$cache"
+    if [[ "$first_line" != "# $bin" || "$bin" -nt "$cache" ]]; then
+        mkdir -p "${cache:h}" && chmod 700 "${cache:h}"
+        # Write atomically (never source a partial init script) and as 0600 (umask 077)
+        # since this file is sourced at startup.
+        local tmp="${cache}.$$"
+        if ( umask 077; { print -r -- "# $bin"; "$@"; } > "$tmp" 2>/dev/null ) && [[ -s "$tmp" ]]; then
+            mv -f "$tmp" "$cache"
+        else
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    source "$cache"
+}
+
 # Show warning message with consistent format
 # Usage: show_warning "Message text"
 show_warning() {
     echo "⚠️  $1. Run: dotfiles update"
-}
-
-# Function to read version from versions.config
-get_version_requirement() {
-    local tool="$1"
-    local versions_file="$HOME/code/src/github.com/ianlivingstone/dotfiles/versions.config"
-
-    if [[ ! -f "$versions_file" ]]; then
-        return 1
-    fi
-
-    # Look for the tool in versions.config
-    local version=$(grep "^${tool}:" "$versions_file" 2>/dev/null | cut -d':' -f2 | xargs)
-
-    if [[ -n "$version" ]]; then
-        echo "$version"
-        return 0
-    fi
-
-    return 1
-}
-
-# Install global npm packages from package.json
-# Usage: install_npm_globals package_json_file
-install_npm_globals() {
-    # Temporarily disable strict mode for this function (using local scope)
-    local saved_errexit="" saved_nounset="" saved_pipefail=""
-    [[ $- == *e* ]] && saved_errexit="e"
-    [[ $- == *u* ]] && saved_nounset="u"
-    [[ $- == *o* ]] && saved_pipefail="o pipefail"
-    set +euo pipefail
-    trap - ERR
-
-    local package_json="$1"
-
-    if [[ ! -f "$package_json" ]]; then
-        echo "⚠️  Global packages config not found: $package_json"
-        return 1
-    fi
-
-    echo "📦 Installing/updating global npm packages from $(basename "$package_json")..."
-
-    if ! command -v jq &>/dev/null; then
-        echo "⚠️  jq not found. Installing jq is recommended for reliable package management."
-        echo "   Install with: brew install jq"
-        return 1
-    fi
-
-    # Extract package and version pairs using '|' to safely handle scoped names
-    local packages_to_install=()
-    while IFS='|' read -r package version; do
-        if [[ -n "$package" ]] && [[ -n "$version" ]]; then
-            # Get currently installed version (if any)
-            local installed_version=""
-            if npm list -g "$package" >/dev/null 2>&1; then
-                # Strip clean versions; using sed to target only everything after the trailing @
-                installed_version=$(npm list -g "$package" --depth=0 2>/dev/null | grep -E "$package@[0-9]" | sed 's/.*@//' | head -1)
-            fi
-
-            # Check if we need to install/update
-            if [[ -z "$installed_version" ]]; then
-                echo "  → $package: not installed, will install $version"
-                packages_to_install+=("$package@$version")
-            elif [[ "$installed_version" != "$version" ]]; then
-                echo "  → $package: $installed_version → $version (updating)"
-                packages_to_install+=("$package@$version")
-            else
-                echo "  ✓ $package@$version (already up to date)"
-            fi
-        fi
-    # CHANGED: 'jq' now prints a pipe delimiter, and IFS looks for that pipe instead
-    done < <(jq -r '.dependencies | to_entries[] | "\(.key)|\(.value)"' "$package_json" 2>/dev/null)
-
-    # Install/update packages if needed
-    if [[ ${#packages_to_install[@]} -gt 0 ]]; then
-        echo ""
-        echo "Installing/updating ${#packages_to_install[@]} package(s)..."
-        npm install -g "${packages_to_install[@]}"
-        echo ""
-        echo "✅ Global packages updated successfully!"
-    else
-        echo ""
-        echo "✅ All global packages are already up to date!"
-    fi
-
-    # Restore original shell options
-    [[ -n "$saved_errexit" ]] && set -e
-    [[ -n "$saved_nounset" ]] && set -u
-    [[ -n "$saved_pipefail" ]] && set -o pipefail
-    trap 'echo "❌ Installation failed at line $LINENO: $BASH_COMMAND" >&2; exit 1' ERR
 }
 
 # Check if system is a macOS laptop (has battery)

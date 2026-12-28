@@ -25,11 +25,6 @@ source "$SHELL_DIR/languages.sh"
 # Utility functions (load early so they're always available)
 source "$SHELL_DIR/functions.sh"
 
-# Jujutsu (jj) integration
-if command -v jj &> /dev/null; then
-    source "$SHELL_DIR/jj.sh"
-fi
-
 # Security validation (must run before agents)
 # Note: This is now non-blocking - warnings shown but shell continues
 source "$SHELL_DIR/security.sh"
@@ -43,5 +38,10 @@ fi
 # SSH and GPG agent management
 source "$SHELL_DIR/agents.sh"
 
-# Shell prompt and status (load last)
+# Shell prompt and status
 source "$SHELL_DIR/prompt.sh"
+
+# Prompt/cd hooks go in last so they don't fire while the modules above load.
+# direnv after mise, so a project's flake environment wins over its mise versions.
+(( $+functions[activate_mise] )) && activate_mise
+(( $+functions[activate_direnv] )) && activate_direnv
