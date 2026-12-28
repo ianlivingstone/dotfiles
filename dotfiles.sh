@@ -112,6 +112,10 @@ apply_tools() {
                 system="$(nix build --no-link --print-out-paths --impure "$DOTFILES_DIR#darwinConfigurations.default.system")"
                 sudo "$system/sw/bin/darwin-rebuild" switch --flake "$flake" --impure
             fi
+            # On a first install this script's PATH predates the system profile, so
+            # the steps after this wouldn't find the tools it just installed.
+            path=(/run/current-system/sw/bin ${path:#/run/current-system/sw/bin})
+            rehash
             ;;
         *) unsupported_os ;;
     esac
