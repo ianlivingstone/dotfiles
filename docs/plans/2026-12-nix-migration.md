@@ -364,9 +364,9 @@ Deviations from the plan:
 - Removed the dangling `~/.claude/agents` symlink. On a fresh clone `claude-code/skills/` no longer exists (no tracked files), so `~/.claude/skills` becomes a real dir and synced skills stay out of the repo
 
 Found during Phase 0, deferred:
-- [ ] `install` links `starship.toml` twice (`ln -sf` + stowing `misc` to `~`), leaving a stray `~/starship.toml` → fix in 3.1
-- [ ] `shell/agents.sh` `start_gpg_agent` still replaces `~/.gnupg/gpg.conf` with a symlink to `~/.config/gpg/machine.config` if that file exists (legacy; nothing writes it now) → delete in 3.1
-- [ ] `status` version parsing truncates versions (`jq 1.8.2` → `1.8`) and reports false "version issues" → goes away when `versions.config` is removed (Phases 1–2)
+- [x] `install` links `starship.toml` twice (`ln -sf` + stowing `misc` to `~`), leaving a stray `~/starship.toml` → fix in 3.1
+- [x] `shell/agents.sh` `start_gpg_agent` still replaces `~/.gnupg/gpg.conf` with a symlink to `~/.config/gpg/machine.config` if that file exists (legacy; nothing writes it now) → delete in 3.1
+- [x] `status` version parsing truncates versions (`jq 1.8.2` → `1.8`) and reports false "version issues" → goes away when `versions.config` is removed (Phases 1–2)
 - [x] jj removed entirely (2026-12-26): package, `shell/jj.sh`, Brewfile/versions/packages entries; unstowed
 
 ### Phase 1 pre-flight spike — done (2026-12-26)
@@ -408,7 +408,7 @@ What landed:
 
 Not yet verified:
 - [x] Shell startup: 0.14 s on power vs the 0.24 s baseline (nvm/gvm/uv modules gone; mise activates last). Earlier readings of 0.37 s were taken while the laptop was throttled at 7% battery
-- [ ] User cleanup after a few days on mise: `brew uninstall rust rustup uv duckdb`; `rm -r ~/.config/nvm ~/.gvm ~/.local/share/uv/python`
+- [x] User cleanup after a few days on mise (2026-12-27): `brew uninstall rust rustup uv duckdb`; `rm -r ~/.config/nvm ~/.gvm ~/.local/share/uv/python`
 
 ### Phase 2 — Nix for CLI tools on macOS (2026-12-26; activated 2026-12-27)
 
@@ -424,8 +424,8 @@ What landed (system built with `nix build`, not yet activated):
 
 Remaining (user):
 - [x] Activate (generation 1, 2026-12-27): git/gpg 2.5.24/nvim/tmux/starship resolve from `/run/current-system/sw/bin`, mise from Homebrew; startup 0.16 s
-- [ ] Point gpg-agent at Nix's pinentry and restart GnuPG's daemons on 2.5.24 from Nix
-- [ ] `brew uninstall` the formulas Nix now provides (and `jj`, `rust`, `rustup`, `uv`, `duckdb`, `zsh` from Phase 1)
+- [x] Point gpg-agent at Nix's pinentry and restart GnuPG's daemons on 2.5.24 from Nix (2026-12-27; signing verified)
+- [x] `brew uninstall` the formulas Nix now provides (and `jj`, `rust`, `rustup`, `uv`, `duckdb`, `zsh` from Phase 1)
 
 ### Phase 3 — `dotfiles.sh` on Nix + mise + Stow (2026-12-27)
 
@@ -436,7 +436,7 @@ What landed:
 - **`status` exits 1 when anything an install puts in place is missing:** a package not linked, a tool, a runtime, mise, or the Nix system. It also starts a fresh `zsh -i` and fails if startup writes to stderr or if Nix's `git` is shadowed on PATH (covers gpg 2.5 too: same profile). Keys, agents, GitHub, and permissions are still reported but don't fail it (they're session-dependent, and a `--non-interactive` install doesn't set up keys). Fixed along the way: link checks used a dry-run `--restow`, which re-plans every existing link and hid a missing one among them; a plain `stow --no` dry run plans actions only for missing links.
 - **macOS install test:** `.github/workflows/e2e-darwin.yml` runs `install --non-interactive` twice, `git diff --exit-code`, then `./dotfiles.sh status` on a fresh runner, weekly and on demand (not per PR: it builds gnupg, ~40 min, until there's a binary cache). A separate e2e script was tried and folded into `status` instead.
 
-Not yet verified (need sudo, so run by the user): `./dotfiles.sh update`, `upgrade`, `rollback`; first run of the macOS install workflow.
+Verified 2026-12-27: `./dotfiles.sh update`. Not yet verified: `upgrade`, `rollback` (need sudo, so run by the user); first run of the macOS install workflow (`workflow_dispatch` only works once the workflow is on `main`).
 
 ## Implementation Checklist
 
@@ -484,15 +484,15 @@ After 0.1, only these files carry context, and each phase updates them in the sa
 
 *macOS conversion (Phases 0–3):*
 - [ ] Fresh Mac: `./dotfiles.sh install --non-interactive` passes in the macOS e2e job
-- [ ] No `curl | bash` steps except the Nix and Homebrew installers
+- [x] No `curl | bash` steps except the Nix and Homebrew installers
 - [ ] `./dotfiles.sh rollback` restores the previous Nix generation
 - [x] `dotfiles.sh` cut to 955 lines; the rest is identity/key setup (target of 400 dropped)
-- [ ] Nix writes nothing under `$HOME`; every dotfile is a Stow symlink; no tool has two owners
-- [ ] No personal data in the repo, `/nix/store`, or `mise.toml`
-- [ ] No context file mentions Brewfile (formulas), nvm, gvm, or `versions.config`
-- [ ] Agent context ≤ ~500 lines total (`CLAUDE.md`, `AGENTS.md`, `shell/AGENTS.md`); one PostToolUse hook; no allow rules that run arbitrary code
-- [ ] Projects with `mise.toml`, `.tool-versions`, `.nvmrc`, or `flake.nix` + `.envrc` all get their pinned versions on `cd`
-- [ ] Shell startup is no slower than today (`shell/profile-startup.sh`)
+- [x] Nix writes nothing under `$HOME`; every dotfile is a Stow symlink; no tool has two owners
+- [x] No personal data in the repo, `/nix/store`, or `mise.toml`
+- [x] No context file mentions Brewfile (formulas), nvm, gvm, or `versions.config`
+- [x] Agent context ≤ ~500 lines total (`CLAUDE.md`, `AGENTS.md`, `shell/AGENTS.md`); one PostToolUse hook; no allow rules that run arbitrary code (179 lines)
+- [x] Projects with `mise.toml`, `.tool-versions`, `.nvmrc`, or `flake.nix` + `.envrc` all get their pinned versions on `cd` (`go.mod`/`.go-version` too; not written to the global lock, see `lockfile_idiomatic_version_files`)
+- [x] Shell startup is no slower than today (`shell/profile-startup.sh`): 0.15 s vs 0.24 s
 
 *Ubuntu (Phase 4):*
 - [ ] Fresh Ubuntu 24.04 on x86_64 and aarch64: `./dotfiles.sh install --non-interactive` passes in CI on every PR

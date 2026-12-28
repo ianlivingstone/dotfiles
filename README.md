@@ -47,8 +47,8 @@ staged first: Nix only sees files git tracks.
 ./dotfiles.sh help        # list commands
 ```
 
-Edits to already-linked files take effect immediately; you only need `reinstall` after
-adding or removing files in a package. `install` regenerates your `machine.config` files
+Edits to already-linked files take effect immediately; after adding a file or package,
+run `update` to link it. `install` regenerates your `machine.config` files
 and `~/.gnupg/*.conf` each time, so don't hand-edit those. Add `--non-interactive` to
 skip the identity/key/hostname prompts.
 
@@ -66,7 +66,11 @@ Node, Go, Python, Rust, uv, duckdb, gopls, and the global npm tools come from
 exactly by `mise.lock` next to it.
 
 - Projects can pin their own versions with `mise.toml`, `.tool-versions`, `.nvmrc`,
-  `.node-version`, `.python-version`, or `.go-version`; mise switches on `cd`.
+  `.node-version`, `.python-version`, `.go-version`, or `go.mod`; mise switches on `cd`.
+  If a project pins a version you don't have, mise warns; run `mise install` there.
+  Those installs don't touch this repo's `mise.lock`.
+- Projects with a `flake.nix` get their dev shell via direnv: add `use flake` to an
+  `.envrc` and run `direnv allow`.
 - To move a whole line (say Node 24 → 26), change the prefix in `config.toml`, then
   `./dotfiles.sh upgrade` and commit the config and `mise.lock`.
 
@@ -84,8 +88,8 @@ To reset Neovim completely: `rm -rf ~/.local/share/nvim` and start `nvim`; it
 reinstalls plugins from `lazy-lock.json`.
 
 Some tools write back into the repo because their config is a symlink: `:Lazy sync`
-updates `lazy-lock.json`, and `gh config set` edits `gh/config.yml` (gh auth stays in
-the untracked `~/.config/gh/hosts.yml`).
+updates `lazy-lock.json`, `upgrade` updates `mise.lock`, and `gh config set` edits
+`gh/config.yml` (gh auth stays in the untracked `~/.config/gh/hosts.yml`).
 
 ## 📁 What gets linked
 
@@ -119,20 +123,38 @@ Add any tool's config in three steps:
 ```bash
 mkdir mytool                  # add your config files here (mirroring their target paths)
 echo "mytool" >> packages.config
-./dotfiles.sh reinstall
+./dotfiles.sh update
 ```
 
-That's it — your configs are now managed alongside everything else.
+To add the tool itself:
+
+- **A CLI program:** add it to `nix/packages.nix` (any name from
+  [search.nixos.org](https://search.nixos.org/packages)), then `./dotfiles.sh update`.
+- **A language runtime, or something you'd `npm i -g` / `go install`:** add it to
+  `mise/.config/mise/config.toml`, then `cd ~ && mise lock --global` and
+  `./dotfiles.sh update`.
+- **A GUI app:** add its cask to `homebrew.casks` in `nix/darwin.nix`.
+
+Each tool has one owner; `nix flake check` fails if one shows up in two places.
 
 ## 🧪 Checks
 
-CI runs `nix flake check` on every PR: shell syntax (`zsh -n`, plus shellcheck for bash
-scripts), a dry-run `stow` of every package, and a guard against `/nix/store` paths in
-configs. Run them locally with `nix flake check`, or without Nix:
+CI runs on every PR:
+
+- `nix flake check`: shell syntax (`zsh -n`, plus shellcheck for bash scripts), a
+  dry-run `stow` of every package, a guard against `/nix/store` paths in configs, and
+  a check that no tool has two owners.
+- The macOS system config evaluates (it isn't built: that would compile gnupg).
+- `mise.lock` is in sync with `config.toml`.
+
+Run the checks locally with `nix flake check`, or without Nix:
 
 ```bash
-for c in shell stow no-store-paths; do bash nix/checks/$c.sh .; done
+for c in shell stow no-store-paths owner-overlap; do bash nix/checks/$c.sh .; done
 ```
+
+A full fresh install on a clean macOS runner (`.github/workflows/e2e-darwin.yml`) runs
+weekly and on demand: it installs twice, then `./dotfiles.sh status` must pass.
 
 ---
 
