@@ -890,7 +890,7 @@ upgrade_environment() {
 
     # --- Homebrew: mise, casks, and anything installed by hand (not pinned) ---
     echo -e "${BLUE}🍺 Homebrew: upgrading...${NC}"
-    brew update && brew upgrade
+    brew update && brew upgrade --yes  # Homebrew 7 asks before upgrading by default
     echo ""
 
     # --- Neovim plugins (treesitter stays commit-pinned) ---

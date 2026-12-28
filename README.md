@@ -154,7 +154,9 @@ for c in shell stow no-store-paths owner-overlap; do bash nix/checks/$c.sh .; do
 ```
 
 A full fresh install on a clean macOS runner (`.github/workflows/e2e-darwin.yml`) runs
-weekly and on demand: it installs twice, then `./dotfiles.sh status` must pass.
+on PRs that touch the install (Nix, mise, shell, `dotfiles.sh`), on `main`, and
+weekly: it installs twice, then `./dotfiles.sh status` must pass. The Nix store is
+cached, so only the first run after a `nix/` or `flake.lock` change builds gnupg.
 
 ---
 

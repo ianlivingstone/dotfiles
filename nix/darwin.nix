@@ -28,5 +28,8 @@
     ];
     # Don't uninstall formulas/casks that aren't listed (hand-installed ones stay).
     onActivation.cleanup = "none";
+    # Homebrew 7 asks before installing anything by default; activation has to run
+    # unattended (and in CI, with no TTY).
+    onActivation.extraEnv.HOMEBREW_NO_ASK = "1";
   };
 }

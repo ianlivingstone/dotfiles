@@ -17,7 +17,7 @@ jobs:
       - run: nix flake check --print-build-logs
       # Evaluate (don't build) the macOS system: catches typos, missing packages, and
       # bad options without a macOS runner or rebuilding gnupg (~40 min, not in the
-      # public cache). Full macOS builds run in the weekly install test (Phase 3).
+      # public cache). Full macOS builds run in the macOS install workflow.
       - name: macOS system evaluates
         run: nix eval --impure --raw .#darwinConfigurations.default.system.drvPath
 

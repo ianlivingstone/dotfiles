@@ -1,15 +1,38 @@
 name: macOS install
 
-# Full fresh install on a clean macOS runner, then `status` (fails if anything's missing). Weekly and on demand
-# rather than per PR: without a Nix binary cache it builds gnupg 2.5 from source
-# (~40 min, see nix/gnupg.nix).
+# Full fresh install on a clean macOS runner, then `status` (fails if anything's missing).
+# Runs on PRs that touch the install, on main (which seeds the cache PRs restore from),
+# weekly to catch drift (casks, upstream downloads), and on demand.
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/e2e-darwin.yml"
+      - "dotfiles.sh"
+      - "flake.*"
+      - "nix/**"
+      - "mise/**"
+      - "shell/**"
+      - "packages.config"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/e2e-darwin.yml"
+      - "dotfiles.sh"
+      - "flake.*"
+      - "nix/**"
+      - "mise/**"
+      - "shell/**"
+      - "packages.config"
   schedule:
     - cron: "0 8 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   install:
@@ -19,7 +42,16 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }} # mise downloads from GitHub releases
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      # gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache, so an uncached run
+      # builds it from source (~40 min). Caching the store skips that until nix/ or
+      # flake.lock changes. PRs can restore caches saved on main or on their own branch.
+      - name: Restore and save Nix store
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}
+          # Old keys aren't purged: GitHub evicts caches unused for 7 days.
+          restore-prefixes-first-match: nix-darwin-
       - name: Install
         run: ./dotfiles.sh install --non-interactive
       - name: Install again (must be repeatable)
