@@ -159,8 +159,8 @@ Run `just check` before committing; CI runs the same recipes on every PR (`just
 changed, then `status` must pass. It changes the machine it runs on, so it runs on a
 clean macOS runner (`.github/workflows/e2e-darwin.yml`): on PRs that touch the install
 (Nix, mise, shell, `dotfiles.sh`, the `justfile`), on `main`, weekly, and on demand
-with `just test-macos`. The Nix store is cached, so only the first run after a `nix/`
-or `flake.lock` change builds gnupg.
+with `just test-macos`. Each run builds gnupg 2.5 from source (it isn't in Nix's public
+cache), so expect about 25 minutes.
 
 ---
 

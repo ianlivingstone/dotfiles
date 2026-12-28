@@ -1,8 +1,8 @@
 name: macOS install
 
 # Full fresh install on a clean macOS runner, then `status` (fails if anything's missing).
-# Runs on PRs that touch the install, on main (which seeds the cache PRs restore from),
-# weekly to catch drift (casks, upstream downloads), and on demand.
+# Runs on PRs that touch the install, on main, weekly to catch drift (casks, upstream
+# downloads), and on demand (`just test-macos`).
 on:
   pull_request:
     paths:
@@ -45,22 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
-      # gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache, so an uncached run
-      # builds it from source (~15 min here). Caching the store skips that until nix/ or
-      # flake.lock changes. PRs can restore caches saved on main or on their own branch.
-      - name: Restore Nix store
-        id: nix-cache
-        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        with:
-          primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}
-          restore-prefixes-first-match: nix-darwin-
+      # No Nix store cache: gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache,
+      # so every run builds it (~15 min). cache-nix-action can't restore into
+      # Determinate Nix (its database merge expects upstream Nix's schema).
       # Install twice, nothing tracked changes, status passes (see the justfile).
       - name: Fresh install
         run: nix run --inputs-from . nixpkgs#just -- test-install
-      # Saved even when a later step fails, so a retry doesn't rebuild gnupg. Old keys
-      # aren't purged: GitHub evicts caches unused for 7 days.
-      - name: Save Nix store
-        if: always() && steps.nix-cache.outputs.hit-primary-key != 'true'
-        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
-        with:
-          primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}
