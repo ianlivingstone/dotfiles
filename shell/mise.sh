@@ -11,6 +11,11 @@ fi
 # (scripts, editors, Claude Code hooks) that never run mise's prompt hook.
 add_to_path "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
 
+# `go install` target (GOBIN in mise's config.toml). Last on PATH, so something you
+# `go install` never shadows a runtime or a Nix tool.
+[[ -d "$HOME/go/bin" ]] || mkdir -p "$HOME/go/bin"
+(( ${path[(Ie)$HOME/go/bin]} )) || path+=("$HOME/go/bin")
+
 # Interactive shells also activate mise (see the end of dotfiles.zsh): on each prompt
 # and cd it puts the real tool dirs ahead of the shims and switches versions per
 # directory (mise.toml, .nvmrc, ...). It runs last because those hooks fire on every

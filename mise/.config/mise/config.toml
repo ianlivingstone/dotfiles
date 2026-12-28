@@ -23,6 +23,12 @@ duckdb = "2.0"     # nixpkgs lags a major version, so it lives here
 "npm:prettier" = "3"
 "npm:typescript" = "5"
 
+[env]
+# One `go install` dir for every Go version, on PATH in every shell (shell/mise.sh).
+# mise's default is the active version's own install dir, which a project pinned to
+# another Go version can't see and which mise wipes when it reinstalls that version.
+GOBIN = "{{env.HOME}}/go/bin"
+
 [settings]
 lockfile = true
 # Let projects pin versions with the files they already have.

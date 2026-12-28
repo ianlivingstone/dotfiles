@@ -120,6 +120,9 @@ bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow
   `npm:eslint` (every 9.x is marked deprecated on npm).
 - Run mise commands from `$HOME` (or with `-C ~`) so a project's `mise.toml` doesn't
   change what gets locked. CI checks the lock is in sync (`mise lock --global --dry-run`).
+- `GOBIN` is `~/go/bin` (mise `[env]`), appended to PATH in `shell/mise.sh`. mise's
+  default (the Go version's own dir) hides tools from projects pinned to another Go
+  version and is wiped when mise reinstalls that version.
 - Projects' version files (`.nvmrc`, `.go-version`, `go.mod`, …) are honored but not
   locked (`lockfile_idiomatic_version_files = false`); otherwise installing one under
   `$HOME` writes its version into the global `mise.lock`.

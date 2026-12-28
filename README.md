@@ -71,6 +71,9 @@ exactly by `mise.lock` next to it.
   Those installs don't touch this repo's `mise.lock`.
 - Projects with a `flake.nix` get their dev shell via direnv: add `use flake` to an
   `.envrc` and run `direnv allow`.
+- `go install` puts binaries in `~/go/bin`, on PATH in every shell (last, so they never
+  shadow a runtime or Nix tool), whichever Go version a project uses. Clear it with
+  `rm ~/go/bin/*` whenever you like.
 - To move a whole line (say Node 24 → 26), change the prefix in `config.toml`, then
   `./dotfiles.sh upgrade` and commit the config and `mise.lock`.
 
