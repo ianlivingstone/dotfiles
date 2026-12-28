@@ -148,6 +148,21 @@ check_dependencies() {
     fi
 }
 
+# Stow refuses to replace a real file (a fresh Mac or CI runner often has a
+# ~/.gitconfig already). Rename each one stow reports to <file>.pre-dotfiles so the
+# link can go in, and say so. Usage: move_aside_conflicts <package> <target>
+move_aside_conflicts() {
+    local package="$1" target="$2" line file
+    stow --no --restow --dir="$DOTFILES_DIR" --target="$target" "$package" 2>&1 \
+        | while IFS= read -r line; do
+            [[ "$line" =~ 'over existing target (.+) since neither a link nor a directory' ]] || continue
+            file="$target/${match[1]}"
+            [[ -f "$file" && ! -L "$file" ]] || continue
+            mv "$file" "$file.pre-dotfiles"
+            echo -e "   ${YELLOW}⚠️  Moved existing $file to $file.pre-dotfiles${NC}"
+        done || true  # the dry run exits non-zero when it finds conflicts
+}
+
 # Run stow for every packages.config entry. Usage: stow_all --restow|--delete
 stow_all() {
     local action="$1" entry package target
@@ -163,6 +178,7 @@ stow_all() {
             [[ -d "$target" ]] || continue
         else
             mkdir -p "$target"
+            move_aside_conflicts "$package" "$target"
         fi
         echo "   $package → $target"
         stow "$action" --dir="$DOTFILES_DIR" --target="$target" "$package"
