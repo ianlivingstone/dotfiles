@@ -211,7 +211,7 @@ detect_ssh_keys() {
     echo -e "${BLUE}🔍 Scanning for SSH keys...${NC}"
 
     local ssh_keys=()
-    for key in ~/.ssh/id_*; do
+    for key in ~/.ssh/id_*(N); do
         # Check if file exists and is not a .pub file
         if [ -f "$key" ] && [ "$key" = "${key%.pub}" ]; then
             ssh_keys+=("$key")

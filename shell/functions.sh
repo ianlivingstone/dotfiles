@@ -417,7 +417,7 @@ validate_security_permissions() {
     done
 
     # Check and optionally fix SSH key permissions specifically
-    for key in ~/.ssh/id_*; do
+    for key in ~/.ssh/id_*(N); do
         if [[ -f "$key" ]] && [[ "$key" != *.pub ]]; then
             local perms=$(stat -f %A "$key" 2>/dev/null || stat -c %a "$key" 2>/dev/null || echo "unknown")
             if [[ "$perms" != "600" ]]; then

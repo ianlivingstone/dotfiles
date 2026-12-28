@@ -279,7 +279,7 @@ ssh-status() {
         done
     elif [[ -d ~/.ssh ]]; then
         echo "📋 Available SSH keys in ~/.ssh:"
-        for key in ~/.ssh/id_*; do
+        for key in ~/.ssh/id_*(N); do
             if [[ -f "$key" ]] && [[ ! "$key" =~ \.pub$ ]]; then
                 local key_name=$(basename "$key")
                 echo "   • $key_name"
@@ -320,7 +320,7 @@ ssh-unlock() {
 
     # If no keys from config, look for standard keys
     if [[ ${#keys_to_add[@]} -eq 0 ]]; then
-        for key in ~/.ssh/id_*; do
+        for key in ~/.ssh/id_*(N); do
             if [[ -f "$key" ]] && [[ ! "$key" =~ \.pub$ ]]; then
                 keys_to_add+=("$key")
             fi
