@@ -36,7 +36,8 @@ has two owners. Formulas you `brew install` by hand outside these lists are your
 
 - `dotfiles.sh` and everything in `shell/` is **zsh**, not bash: arrays are 1-indexed,
   check syntax with `zsh -n` (shellcheck can't parse zsh). Only
-  `claude-code/commands/commit.sh` is bash.
+  `claude-code/commands/commit.sh`, `nix/checks/*.sh`, and `justfile` recipes are
+  bash.
 - `dotfiles.sh` runs with `set -euo pipefail` + an ERR trap. Sourced `shell/*.sh`
   modules must never `set -e`/`exit` — a failure would kill the user's shell. See
   `shell/AGENTS.md`.
@@ -87,14 +88,29 @@ has two owners. Formulas you `brew install` by hand outside these lists are your
 
 ## Commands and checks
 
+Two entry points: `dotfiles` manages the machine from any directory (an alias for
+`./dotfiles.sh`, defined in `shell/functions.sh`); `just` is for working on this repo
+(`just --list`), and CI runs the same recipes.
+
 ```bash
-./dotfiles.sh install [--non-interactive]   # Nix tools, links, identity/keys, runtimes
-./dotfiles.sh status                        # report; exits 1 if a link/tool/runtime is missing
-./dotfiles.sh update | upgrade | rollback | reinstall | uninstall
-nix flake check                             # all checks (needs Nix)
-bash nix/checks/<name>.sh .                 # one check without Nix: shell, stow,
-                                            #   no-store-paths, owner-overlap
+dotfiles install [--non-interactive]   # Nix tools, links, identity/keys, runtimes
+dotfiles status                        # exits 1 if a link/tool/runtime is missing
+dotfiles update | upgrade | rollback | reinstall | uninstall
+just check                             # before committing: lint + lock (= CI's check job)
+just lint | lock                       # flake checks + macOS eval | mise.lock in sync
+just build                             # build the macOS system without applying it
+just test-install                      # CI's fresh-install test; changes this machine
+just test-macos [branch]               # run that test on GitHub
 ```
+
+- The alias exists once the shell config is linked; before that (a brand-new
+  machine), run `./dotfiles.sh install`.
+- Machine logic lives in `dotfiles.sh`; recipes only call it (`test-install`).
+- Workflows call recipes, never inline commands, always via the pinned just:
+  `nix run --inputs-from . nixpkgs#just -- <recipe>`.
+- Recipes are bash: CI's Ubuntu runners have no zsh.
+- A bug that CI or a fresh install could have caught gets a check: in
+  `nix/checks/` for repo content, in `status` for an installed machine.
 
 ## Nix (macOS: nix-darwin)
 

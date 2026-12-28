@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/e2e-darwin.yml"
+      - "justfile"
       - "dotfiles.sh"
       - "flake.*"
       - "nix/**"
@@ -17,6 +18,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/e2e-darwin.yml"
+      - "justfile"
       - "dotfiles.sh"
       - "flake.*"
       - "nix/**"
@@ -52,14 +54,9 @@ jobs:
         with:
           primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}
           restore-prefixes-first-match: nix-darwin-
-      - name: Install
-        run: ./dotfiles.sh install --non-interactive
-      - name: Install again (must be repeatable)
-        run: ./dotfiles.sh install --non-interactive
-      - name: Install didn't change tracked files (lockfiles stay put)
-        run: git diff --exit-code
-      - name: Nothing missing
-        run: ./dotfiles.sh status
+      # Install twice, nothing tracked changes, status passes (see the justfile).
+      - name: Fresh install
+        run: nix run --inputs-from . nixpkgs#just -- test-install
       # Saved even when a later step fails, so a retry doesn't rebuild gnupg. Old keys
       # aren't purged: GitHub evicts caches unused for 7 days.
       - name: Save Nix store

@@ -28,23 +28,26 @@ cd ~/.dotfiles
 exec zsh                  # restart your shell
 ```
 
+After that, `dotfiles <command>` works from any directory. Working on the repo
+itself (checks, builds, tests) goes through `just`; see [Checks](#-checks).
+
 CLI tools (git, gpg, neovim, tmux, …) come from Nix via
 [nix-darwin](https://github.com/nix-darwin/nix-darwin) (`nix/packages.nix`); language
 runtimes from [mise](https://mise.jdx.dev); GUI apps are Homebrew casks declared in
 `nix/darwin.nix`. After changing anything under `nix/`, apply it with
-`./dotfiles.sh update` (undo: `./dotfiles.sh rollback`). New files under `nix/` must be
+`dotfiles update` (undo: `dotfiles rollback`). New files under `nix/` must be
 staged first: Nix only sees files git tracks.
 
 ## 🛠️ Everyday commands
 
 ```bash
-./dotfiles.sh status      # is everything installed and linked? (exits 1 if not)
-./dotfiles.sh update      # install exactly the pinned versions (flake.lock + mise.lock)
-./dotfiles.sh upgrade     # move the pins to the latest versions, then apply
-./dotfiles.sh rollback    # undo the last change to the Nix tools
-./dotfiles.sh reinstall   # full uninstall + install (re-prompts for identity/keys)
-./dotfiles.sh uninstall   # remove all symlinks
-./dotfiles.sh help        # list commands
+dotfiles status      # is everything installed and linked? (exits 1 if not)
+dotfiles update      # install exactly the pinned versions (flake.lock + mise.lock)
+dotfiles upgrade     # move the pins to the latest versions, then apply
+dotfiles rollback    # undo the last change to the Nix tools
+dotfiles reinstall   # full uninstall + install (re-prompts for identity/keys)
+dotfiles uninstall   # remove all symlinks
+dotfiles help        # list commands
 ```
 
 Edits to already-linked files take effect immediately; after adding a file or package,
@@ -75,7 +78,7 @@ exactly by `mise.lock` next to it.
   shadow a runtime or Nix tool), whichever Go version a project uses. Clear it with
   `rm ~/go/bin/*` whenever you like.
 - To move a whole line (say Node 24 → 26), change the prefix in `config.toml`, then
-  `./dotfiles.sh upgrade` and commit the config and `mise.lock`.
+  `dotfiles upgrade` and commit the config and `mise.lock`.
 
 ## ⌨️ Editor & terminal
 
@@ -126,40 +129,38 @@ Add any tool's config in three steps:
 ```bash
 mkdir mytool                  # add your config files here (mirroring their target paths)
 echo "mytool" >> packages.config
-./dotfiles.sh update
+dotfiles update
 ```
 
 To add the tool itself:
 
 - **A CLI program:** add it to `nix/packages.nix` (any name from
-  [search.nixos.org](https://search.nixos.org/packages)), then `./dotfiles.sh update`.
+  [search.nixos.org](https://search.nixos.org/packages)), then `dotfiles update`.
 - **A language runtime, or something you'd `npm i -g` / `go install`:** add it to
   `mise/.config/mise/config.toml`, then `cd ~ && mise lock --global` and
-  `./dotfiles.sh update`.
+  `dotfiles update`.
 - **A GUI app:** add its cask to `homebrew.casks` in `nix/darwin.nix`.
 
 Each tool has one owner; `nix flake check` fails if one shows up in two places.
 
 ## 🧪 Checks
 
-CI runs on every PR:
+Run `just check` before committing; CI runs the same recipes on every PR (`just
+--list` shows them all):
 
-- `nix flake check`: shell syntax (`zsh -n`, plus shellcheck for bash scripts), a
-  dry-run `stow` of every package, a guard against `/nix/store` paths in configs, and
-  a check that no tool has two owners.
-- The macOS system config evaluates (it isn't built: that would compile gnupg).
-- `mise.lock` is in sync with `config.toml`.
+- `just lint`: `nix flake check` (shell syntax with `zsh -n` plus shellcheck for bash
+  scripts, a dry-run `stow` of every package, a guard against `/nix/store` paths in
+  configs, and a check that no tool has two owners), then the macOS system config
+  evaluates (it isn't built: that would compile gnupg). Without Nix it runs the
+  `nix/checks/*.sh` scripts directly.
+- `just lock`: `mise.lock` is in sync with `config.toml`.
 
-Run the checks locally with `nix flake check`, or without Nix:
-
-```bash
-for c in shell stow no-store-paths owner-overlap; do bash nix/checks/$c.sh .; done
-```
-
-A full fresh install on a clean macOS runner (`.github/workflows/e2e-darwin.yml`) runs
-on PRs that touch the install (Nix, mise, shell, `dotfiles.sh`), on `main`, and
-weekly: it installs twice, then `./dotfiles.sh status` must pass. The Nix store is
-cached, so only the first run after a `nix/` or `flake.lock` change builds gnupg.
+`just test-install` is the fresh-install test: install twice, check nothing tracked
+changed, then `status` must pass. It changes the machine it runs on, so it runs on a
+clean macOS runner (`.github/workflows/e2e-darwin.yml`): on PRs that touch the install
+(Nix, mise, shell, `dotfiles.sh`, the `justfile`), on `main`, weekly, and on demand
+with `just test-macos`. The Nix store is cached, so only the first run after a `nix/`
+or `flake.lock` change builds gnupg.
 
 ---
 
