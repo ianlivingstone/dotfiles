@@ -44,13 +44,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
       # gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache, so an uncached run
-      # builds it from source (~40 min). Caching the store skips that until nix/ or
+      # builds it from source (~15 min here). Caching the store skips that until nix/ or
       # flake.lock changes. PRs can restore caches saved on main or on their own branch.
-      - name: Restore and save Nix store
-        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      - name: Restore Nix store
+        id: nix-cache
+        uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}
-          # Old keys aren't purged: GitHub evicts caches unused for 7 days.
           restore-prefixes-first-match: nix-darwin-
       - name: Install
         run: ./dotfiles.sh install --non-interactive
@@ -60,3 +60,10 @@ jobs:
         run: git diff --exit-code
       - name: Nothing missing
         run: ./dotfiles.sh status
+      # Saved even when a later step fails, so a retry doesn't rebuild gnupg. Old keys
+      # aren't purged: GitHub evicts caches unused for 7 days.
+      - name: Save Nix store
+        if: always() && steps.nix-cache.outputs.hit-primary-key != 'true'
+        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-darwin-${{ hashFiles('flake.lock', 'nix/**') }}

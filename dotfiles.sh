@@ -12,6 +12,16 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # Source utilities for consistent XDG handling
 source "$DOTFILES_DIR/shell/utils.sh"
 
+# Find the Nix-installed tools (stow, git, ...) whatever shell called this script: CI
+# steps and fresh installs don't have nix-darwin's profile on PATH. Re-run after
+# darwin-rebuild, which creates it on a first install.
+use_nix_system_path() {
+    [[ -d /run/current-system/sw/bin ]] || return 0
+    path=(/run/current-system/sw/bin ${path:#/run/current-system/sw/bin})
+    rehash
+}
+use_nix_system_path
+
 # XDG Base Directory - use centralized function
 XDG_CONFIG_DIR="$(get_xdg_config_dir)"
 
@@ -112,10 +122,7 @@ apply_tools() {
                 system="$(nix build --no-link --print-out-paths --impure "$DOTFILES_DIR#darwinConfigurations.default.system")"
                 sudo "$system/sw/bin/darwin-rebuild" switch --flake "$flake" --impure
             fi
-            # On a first install this script's PATH predates the system profile, so
-            # the steps after this wouldn't find the tools it just installed.
-            path=(/run/current-system/sw/bin ${path:#/run/current-system/sw/bin})
-            rehash
+            use_nix_system_path
             ;;
         *) unsupported_os ;;
     esac
