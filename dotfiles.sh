@@ -63,10 +63,13 @@ show_help() {
     echo ""
     echo "Commands:"
     echo "  install     Apply Nix tools, link dotfiles, set up identity/keys, install runtimes"
-    echo "  update      Converge to the lockfiles (flake.lock, mise.lock) and re-link dotfiles"
+    echo "  update      Re-apply this checkout: Nix tools and the Homebrew app list (flake.lock),"
+    echo "              links, runtimes (mise.lock). Doesn't git pull or move any version"
     echo "  upgrade     Move flake.lock and mise.lock to the latest versions, then apply"
-    echo "  rollback    Undo the last change to the Nix tools (previous generation)"
-    echo "  status      Show links, tools, runtimes, and security status"
+    echo "  rollback    Switch Nix tools and the Homebrew app list back one generation."
+    echo "              Links and runtimes stay; the next update re-applies the checkout"
+    echo "  status      Check every link, tool, and runtime is present (not that versions"
+    echo "              match the lockfiles), flag a rolled-back system, show security"
     echo "  reinstall   Unlink everything, then install"
     echo "  uninstall   Remove all dotfile symlinks"
     echo "  help        Show this help message"
@@ -133,7 +136,8 @@ rollback_tools() {
         Darwin) sudo darwin-rebuild switch --rollback ;;
         *) unsupported_os ;;
     esac
-    echo -e "${BLUE}💡 Runtimes: mise keeps old versions installed. Revert mise/.config/mise/ with git, then ./dotfiles.sh update${NC}"
+    echo -e "${BLUE}💡 Only Nix tools and the Homebrew app list rolled back. Links and runtimes (mise) are unchanged.${NC}"
+    echo -e "${BLUE}   ./dotfiles.sh update re-applies this checkout and undoes the rollback: revert the change in git first.${NC}"
 }
 
 # --- Shared steps ---
