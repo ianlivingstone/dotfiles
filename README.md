@@ -41,10 +41,10 @@ staged first: Nix only sees files git tracks.
 ## 🛠️ Everyday commands
 
 ```bash
-dotfiles status      # is everything installed and linked? (exits 1 if not)
-dotfiles update      # install exactly the pinned versions (flake.lock + mise.lock)
+dotfiles status      # is everything present and linked? (exits 1 if not; flags a rollback)
+dotfiles update      # re-apply this checkout: Nix tools, Homebrew apps, links, runtimes
 dotfiles upgrade     # move the pins to the latest versions, then apply
-dotfiles rollback    # undo the last change to the Nix tools
+dotfiles rollback    # Nix tools + Homebrew apps back one generation (links, runtimes stay)
 dotfiles reinstall   # full uninstall + install (re-prompts for identity/keys)
 dotfiles uninstall   # remove all symlinks
 dotfiles help        # list commands

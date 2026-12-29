@@ -317,7 +317,16 @@ dotfiles_status() {
     echo "📌 Pins:"
     if [[ -L /nix/var/nix/profiles/system ]]; then
         local generation="${$(readlink /nix/var/nix/profiles/system)#system-}"
-        echo "   ✅ Nix tools: generation ${generation%-link} (./dotfiles.sh rollback undoes the last change)"
+        generation="${generation%-link}"
+        local generations=(/nix/var/nix/profiles/system-*-link(Nn))  # (n): numeric order
+        local newest="${${generations[-1]:t}#system-}"
+        newest="${newest%-link}"
+        if [[ "$generation" != "$newest" ]]; then
+            # Not a failure (rolling back is deliberate), but say so: nothing else would.
+            echo "   ⚠️  Nix tools: generation $generation, rolled back from $newest (./dotfiles.sh update re-applies this checkout)"
+        else
+            echo "   ✅ Nix tools: generation $generation (./dotfiles.sh rollback undoes the last change)"
+        fi
     else
         echo "   ❌ Nix tools: not applied yet (./dotfiles.sh update)"
         (( missing++ ))
