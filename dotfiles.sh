@@ -234,8 +234,7 @@ detect_ssh_keys() {
 
     if [[ -f "$ssh_config" ]] && [[ -s "$ssh_config" ]]; then
         # Parse existing keys from machine.config
-        # Temporarily disable nounset for regex matching
-        set +u
+        local matched_path
         while IFS= read -r line || [[ -n "$line" ]]; do
             # Skip empty lines and comments
             if [[ -z "$line" ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
@@ -243,16 +242,14 @@ detect_ssh_keys() {
             fi
 
             if [[ "$line" =~ IdentityFile[[:space:]]+(.*) ]]; then
-                # Capture BASH_REMATCH immediately
-                local matched_path="${BASH_REMATCH[1]}"
+                # zsh puts captures in $match (BASH_REMATCH stays empty without the option)
+                matched_path="${match[1]}"
                 # Expand HOME references
                 matched_path="${matched_path/#\~/$HOME}"
                 matched_path="${matched_path//\$HOME/$HOME}"
                 cached_keys+=("$matched_path")
             fi
         done < "$ssh_config"
-        # Re-enable nounset
-        set -u
 
         # Build cached selection string for display
         if [[ ${#cached_keys[@]} -eq ${#ssh_keys[@]} ]]; then

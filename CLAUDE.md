@@ -101,6 +101,7 @@ just lint | lock                       # flake checks + macOS eval | mise.lock i
 just build                             # build the macOS system without applying it
 just test-install                      # CI's fresh-install test; changes this machine
 just test-macos [branch]               # run that test on GitHub
+just install-affected [base] [head]    # does this diff need that test? (CI decides with it)
 ```
 
 - The alias exists once the shell config is linked; before that (a brand-new
@@ -109,6 +110,8 @@ just test-macos [branch]               # run that test on GitHub
 - Workflows call recipes, never inline commands, always via the pinned just:
   `nix run --inputs-from . nixpkgs#just -- <recipe>`.
 - Recipes are bash: CI's Ubuntu runners have no zsh.
+- `check` and `install` are required checks on `main`: don't rename those jobs, and
+  don't put `paths:` on a workflow that has one (if it never starts, the PR can't merge).
 - A bug that CI or a fresh install could have caught gets a check: in
   `nix/checks/` for repo content, in `status` for an installed machine.
 

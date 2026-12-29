@@ -62,6 +62,21 @@ test-install:
     git diff --exit-code
     ./dotfiles.sh status
 
+# Prints true if base...head changes anything the macOS install test covers
+[group('test')]
+install-affected base="origin/main" head="HEAD":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{ justfile_directory() }}"
+    changed="$(git diff --name-only "{{ base }}...{{ head }}")"
+    covered="$(grep -E '^(\.github/workflows/e2e-darwin\.yml|justfile|dotfiles\.sh|flake\.(nix|lock)|packages\.config|(nix|mise|shell)/)' <<<"$changed" || true)"
+    if [[ -n "$covered" ]]; then
+        echo "$covered" >&2
+        echo true
+    else
+        echo false
+    fi
+
 # Run the macOS fresh-install test on GitHub (default: the current branch)
 [group('test')]
 test-macos branch="":
