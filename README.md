@@ -1,8 +1,8 @@
 # Ian Livingstone's Dotfiles
 
-My macOS setup: zsh with Starship, Neovim, tmux, and Git with signed commits. Nix
-installs the CLI tools, mise installs language runtimes, and Stow links every config
-file into `$HOME`. Ubuntu is next.
+My setup for macOS and Ubuntu: zsh with Starship, Neovim, tmux, and Git with signed
+commits. Nix installs the CLI tools, mise installs language runtimes, and Stow links
+every config file into `$HOME`.
 
 Your name, email, and keys never go in the repo. Install asks for them and writes them
 to `~/.config/git/`, `~/.config/ssh/`, and `~/.gnupg/`, so the same checkout works on
@@ -10,14 +10,32 @@ machines with different identities.
 
 ## Install
 
-You need Homebrew and a GPG secret key. Commits are signed, so install stops if it
+You need a GPG secret key on either OS. Commits are signed, so install stops if it
 can't find one.
+
+On macOS you also need Homebrew:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSfL https://install.determinate.systems/nix | sh -s -- install
 git clone https://github.com/ianlivingstone/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
 ./dotfiles.sh install     # asks for sudo, then your name, email, SSH and GPG keys
+exec zsh
+```
+
+On Ubuntu (x86_64 or aarch64), install zsh first, since the script is zsh and it
+stays your login shell. No sudo after that: the tools go in a Nix profile of their own.
+The box gets its own keys rather than borrowing your laptop's, so it can sign commits
+while you're disconnected. Make them with `gpg --full-generate-key` and
+`ssh-keygen -t ed25519`, and add both to GitHub (`gh gpg-key add`, `gh ssh-key add`).
+
+```bash
+sudo apt-get install -y zsh git curl build-essential
+curl --proto '=https' --tlsv1.2 -sSfL https://install.determinate.systems/nix | sh -s -- install
+git clone https://github.com/ianlivingstone/dotfiles.git ~/.dotfiles
+cd ~/.dotfiles
+./dotfiles.sh install
+chsh -s "$(command -v zsh)"
 exec zsh
 ```
 

@@ -62,14 +62,14 @@ test-install:
     git diff --exit-code
     ./dotfiles.sh status
 
-# Prints true if base...head changes anything the macOS install test covers
+# Prints true if base...head changes anything the install tests cover
 [group('test')]
 install-affected base="origin/main" head="HEAD":
     #!/usr/bin/env bash
     set -euo pipefail
     cd "{{ justfile_directory() }}"
     changed="$(git diff --name-only "{{ base }}...{{ head }}")"
-    covered="$(grep -E '^(\.github/workflows/e2e-darwin\.yml|justfile|dotfiles\.sh|flake\.(nix|lock)|packages\.config|(nix|mise|shell)/)' <<<"$changed" || true)"
+    covered="$(grep -E '^(\.github/workflows/install\.yml|justfile|dotfiles\.sh|flake\.(nix|lock)|packages\.config|(nix|mise|shell)/)' <<<"$changed" || true)"
     if [[ -n "$covered" ]]; then
         echo "$covered" >&2
         echo true
@@ -77,16 +77,16 @@ install-affected base="origin/main" head="HEAD":
         echo false
     fi
 
-# Run the macOS fresh-install test on GitHub (default: the current branch)
+# Run the fresh-install tests (macOS, Ubuntu x86_64 + aarch64) on GitHub (default: the current branch)
 [group('test')]
-test-macos branch="":
+test-ci branch="":
     #!/usr/bin/env bash
     set -euo pipefail
     ref="{{ branch }}"
     ref="${ref:-$(git branch --show-current)}"
     if [[ -z "$ref" ]]; then
-        echo "Not on a branch (detached HEAD): just test-macos <branch>" >&2
+        echo "Not on a branch (detached HEAD): just test-ci <branch>" >&2
         exit 1
     fi
-    gh workflow run "macOS install" --ref "$ref"
-    echo "Started on $ref. Watch: gh run watch \$(gh run list --workflow 'macOS install' --limit 1 --json databaseId -q '.[0].databaseId')"
+    gh workflow run Install --ref "$ref"
+    echo "Started on $ref. Watch: gh run watch \$(gh run list --workflow Install --limit 1 --json databaseId -q '.[0].databaseId')"

@@ -56,6 +56,33 @@ load_config() {
 # inherit PATH, then `brew shellenv` re-prepends /opt/homebrew/bin, which would
 # otherwise shadow version-managed tools (mise's node, go, python, cargo).
 # Usage: add_to_path /path/to/directory
+# The Nix profile holding nix/packages.nix's tools: nix-darwin's system profile on
+# macOS; on Linux, a profile of their own (`nix profile --profile`), so `upgrade --all`
+# and `rollback` never touch anything you `nix profile add` yourself. Rollback moves
+# between its numbered generations (<profile>-<N>-link next to it).
+nix_tools_profile() {
+    if [[ "$OSTYPE" == darwin* ]]; then
+        echo /nix/var/nix/profiles/system
+    else
+        echo "$HOME/.local/state/nix/profiles/dotfiles"
+    fi
+}
+
+# Its bin dir: a stable path for PATH and config files, never /nix/store.
+nix_tools_bin() {
+    if [[ "$OSTYPE" == darwin* ]]; then
+        echo /run/current-system/sw/bin
+    else
+        echo "$(nix_tools_profile)/bin"
+    fi
+}
+
+# Octal permission bits of a file or dir (e.g. 600). GNU stat first: on Linux, BSD's
+# `stat -f` means "filesystem info" and succeeds with the wrong output.
+file_mode() {
+    stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || echo unknown
+}
+
 add_to_path() {
     local dir_path="$1"
     [[ -d "$dir_path" ]] || return 0
@@ -292,19 +319,23 @@ lazy_load_ssh_key() {
 
     # If key is encrypted, try loading from keychain
     if is_ssh_key_encrypted "$key_path"; then
-        # Try to load from keychain silently (no password prompt)
-        # The --apple-load-keychain flag loads ALL keys from keychain without prompting
-        if ssh-add --apple-load-keychain 2>/dev/null; then
+        # macOS: load from the Keychain silently (no password prompt). The
+        # --apple-load-keychain flag loads ALL keys from keychain without prompting
+        if [[ "$OSTYPE" == darwin* ]] && ssh-add --apple-load-keychain 2>/dev/null; then
             # Check if our key is now loaded
             if is_ssh_key_loaded "$key_path"; then
                 return 0
             fi
         fi
 
-        # Key not in keychain - only show message if not quiet mode
+        # Not loaded - only show message if not quiet mode
         # During shell startup, we run in quiet mode to avoid cluttering output
         if [[ "$quiet" != "--quiet" ]]; then
-            echo "💡 SSH key $(basename "$key_path") requires setup - run: ssh-add --apple-use-keychain $key_path"
+            if [[ "$OSTYPE" == darwin* ]]; then
+                echo "💡 SSH key $(basename "$key_path") requires setup - run: ssh-add --apple-use-keychain $key_path"
+            else
+                echo "💡 SSH key $(basename "$key_path") isn't loaded - run: ssh-add $key_path"
+            fi
         fi
         return 1
     else

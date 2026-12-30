@@ -1,6 +1,6 @@
 # Dotfiles
 
-Personal dotfiles for macOS (Ubuntu planned), managed with GNU Stow. Migration to
+Personal dotfiles for macOS and Ubuntu (x86_64, aarch64), managed with GNU Stow. Migration to
 Nix + mise is in progress: see `docs/plans/2026-12-nix-migration.md`.
 
 ## Who owns what
@@ -44,7 +44,8 @@ has two owners. Formulas you `brew install` by hand outside these lists are your
 - Prompts in `dotfiles.sh` read from `/dev/tty` and fall back to a default when there's
   no TTY; follow the existing pattern. `--non-interactive` skips identity/key/hostname
   prompts entirely.
-- Permission checks use BSD `stat -f %A` with GNU `stat -c %a` as fallback. Startup
+- Permission checks go through `file_mode` (shell/utils.sh): GNU `stat -c %a` first,
+  since on Linux BSD's `stat -f` succeeds with filesystem info. Startup
   security checks (`shell/security.sh`) only warn; keep them non-blocking.
 
 ## How Stow is used here
@@ -100,7 +101,7 @@ just check                             # before committing: lint + lock (= CI's 
 just lint | lock                       # flake checks + macOS eval | mise.lock in sync
 just build                             # build the macOS system without applying it
 just test-install                      # CI's fresh-install test; changes this machine
-just test-macos [branch]               # run that test on GitHub
+just test-ci [branch]                  # run that test on GitHub (macOS + Ubuntu)
 just install-affected [base] [head]    # does this diff need that test? (CI decides with it)
 ```
 
@@ -112,18 +113,33 @@ just install-affected [base] [head]    # does this diff need that test? (CI deci
 - Recipes are bash: CI's Ubuntu runners have no zsh.
 - `check` and `install` are required checks on `main`: don't rename those jobs, and
   don't put `paths:` on a workflow that has one (if it never starts, the PR can't merge).
+  `install` summarizes the `fresh-install` matrix (macOS, Ubuntu x86_64, aarch64): add
+  an OS to the matrix, not a new job.
 - A bug that CI or a fresh install could have caught gets a check: in
   `nix/checks/` for repo content, in `status` for an installed machine.
 
-## Nix (macOS: nix-darwin)
+## Nix
 
-- Apply: `./dotfiles.sh update` (runs `sudo darwin-rebuild switch --flake .#default
+- `nix_tools_profile` / `nix_tools_bin` (`shell/utils.sh`) say where the tools live;
+  use them, never a hard-coded profile path. macOS: nix-darwin's system profile.
+  Linux: a profile of its own, `~/.local/state/nix/profiles/dotfiles`, holding only
+  `packages.default` (flake.nix), so `nix profile upgrade --all` and `rollback` never
+  touch what you `nix profile add` yourself. An upgrade that changes nothing adds no
+  generation.
+- macOS apply: `./dotfiles.sh update` (runs `sudo darwin-rebuild switch --flake .#default
   --impure`; `--impure` reads `SUDO_USER`/`USER` so no username is committed). Build without
   applying: `nix build --impure .#darwinConfigurations.default.system`. Undo:
   `./dotfiles.sh rollback`. Flakes only see files git tracks: stage new files first.
 - nix-darwin does **not** manage `/etc/zshrc`/`zshenv`/`bashrc` (Apple's key bindings
-  and history settings stay); `shell/core.sh` adds `/run/current-system/sw/bin` and its
-  zsh completions instead.
+  and history settings stay); `shell/core.sh` adds the bin dir and its zsh completions
+  instead (on both OSes).
+- Linux: zsh, the login shell, is the system's (`apt install zsh`), never Nix's, so a
+  broken Nix can't lock you out over SSH. No sudo: `update` is `nix profile`. The
+  hostname is left alone. Ubuntu's `/etc/zsh/zshrc` runs its own `compinit`, which
+  aborts on group-writable fpath dirs, so `install` puts `skip_global_compinit=1` in
+  `~/.zshenv`. Test changes in Docker (`ubuntu:24.04`, Determinate installer with
+  `--init none`) before waiting on CI; Docker runs as root, so it misses permission
+  problems a CI runner's user hits.
 - Large binaries in `/nix/store` start slowly on macOS (the launch security check is
   re-run every time; ~150 ms for mise's 180 MB), which is why mise comes from Homebrew.
   Every Nix binary pays a one-time check after an update.

@@ -1,7 +1,7 @@
-# CLI tools Nix installs on every machine (macOS: nix-darwin; Ubuntu: `nix profile`,
-# Phase 4). Language runtimes belong to mise (mise/.config/mise/config.toml), GUI apps
-# to casks (nix/darwin.nix), and files in $HOME to Stow. One owner per tool:
-# nix/checks/owner-overlap.sh enforces it.
+# CLI tools Nix installs on every machine: nix-darwin on macOS, `nix profile` on Linux
+# (packages.default in flake.nix). Language runtimes belong to mise
+# (mise/.config/mise/config.toml), GUI apps to casks (nix/darwin.nix), and files in
+# $HOME to Stow. One owner per tool: nix/checks/owner-overlap.sh enforces it.
 { pkgs }:
 [
   (pkgs.callPackage ./gnupg.nix { })
