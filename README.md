@@ -1,168 +1,156 @@
 # Ian Livingstone's Dotfiles
 
-My personal development setup — Zsh, Neovim, Tmux, and Git — built to work cleanly
-across multiple machines with different identities and keys. Secure by default, quick
-to set up, and easy to share without leaking anything personal.
+My macOS setup: zsh with Starship, Neovim, tmux, and Git with signed commits. Nix
+installs the CLI tools, mise installs language runtimes, and Stow links every config
+file into `$HOME`. Ubuntu is next.
 
-## ✨ What you get
+Your name, email, and keys never go in the repo. Install asks for them and writes them
+to `~/.config/git/`, `~/.config/ssh/`, and `~/.gnupg/`, so the same checkout works on
+machines with different identities.
 
-- **Zsh + Starship** — a fast shell with a prompt that shows git status, language
-  versions, and context (Docker/Kubernetes/AWS) only when it's relevant.
-- **Neovim** — LSP, autocompletion, fuzzy finding, and treesitter highlighting, with
-  plugins pinned for reproducible installs.
-- **Tmux** — terminal multiplexing with sessions that auto-save and survive restarts.
-- **Git** — handy aliases and GPG-signed commits out of the box.
-- **Multi-machine by design** — your name, email, SSH keys, and signing key are set
-  per machine and kept out of the repo, so you can safely share your fork.
+## Install
 
-## 🚀 Quick start
-
-You need [Homebrew](https://brew.sh), [Nix](https://determinate.systems/nix-installer/),
-and a GPG secret key: commit signing is mandatory, and `install` stops without one.
+You need Homebrew and a GPG secret key. Commits are signed, so install stops if it
+can't find one.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSfL https://install.determinate.systems/nix | sh -s -- install
 git clone https://github.com/ianlivingstone/dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
-./dotfiles.sh install     # Nix tools + casks (asks for sudo), configs, keys, runtimes
-exec zsh                  # restart your shell
+./dotfiles.sh install     # asks for sudo, then your name, email, SSH and GPG keys
+exec zsh
 ```
 
-After that, `dotfiles <command>` works from any directory. Working on the repo
-itself (checks, builds, tests) goes through `just`; see [Checks](#-checks).
+After that, `dotfiles` works from any directory.
 
-CLI tools (git, gpg, neovim, tmux, …) come from Nix via
-[nix-darwin](https://github.com/nix-darwin/nix-darwin) (`nix/packages.nix`); language
-runtimes from [mise](https://mise.jdx.dev); GUI apps are Homebrew casks declared in
-`nix/darwin.nix`. After changing anything under `nix/`, apply it with
-`dotfiles update` (undo: `dotfiles rollback`). New files under `nix/` must be
-staged first: Nix only sees files git tracks.
-
-## 🛠️ Everyday commands
+## Day to day
 
 ```bash
-dotfiles status      # is everything present and linked? (exits 1 if not; flags a rollback)
-dotfiles update      # re-apply this checkout: Nix tools, Homebrew apps, links, runtimes
-dotfiles upgrade     # move the pins to the latest versions, then apply
-dotfiles rollback    # Nix tools + Homebrew apps back one generation (links, runtimes stay)
-dotfiles reinstall   # full uninstall + install (re-prompts for identity/keys)
-dotfiles uninstall   # remove all symlinks
-dotfiles help        # list commands
+dotfiles status      # anything missing? exits 1 if so, and warns if you're rolled back
+dotfiles update      # apply this checkout: tools, apps, links, runtimes
+dotfiles upgrade     # bump flake.lock and mise.lock to the latest, then apply
+dotfiles rollback    # previous Nix generation (tools and apps only)
+dotfiles reinstall   # uninstall + install, asks for identity and keys again
+dotfiles uninstall   # remove the links
 ```
 
-Edits to already-linked files take effect immediately; after adding a file or package,
-run `update` to link it. `install` regenerates your `machine.config` files
-and `~/.gnupg/*.conf` each time, so don't hand-edit those. Add `--non-interactive` to
-skip the identity/key/hostname prompts.
+`update` never pulls or bumps anything; it makes the machine match what's checked
+out. After `rollback`, the next `update` puts the newer tools right back, so revert
+the change in git first if you want to stay rolled back. Rollback doesn't touch links
+or runtimes.
 
-`uninstall` also removes the selected SSH keys from the macOS Keychain; it leaves the
-`machine.config` files, `~/.gnupg/*.conf`, and the `~/.zshrc` loader line in place. To
-drop a package, `uninstall` *before* removing its line from `packages.config`.
+Editing a file that's already linked takes effect immediately. Adding a new file
+needs `dotfiles update` to link it.
 
-Shell helper: `clear-caches` (try `clear-caches --help`) clears shell/completion caches
-if a completion ever looks stale.
+Install rewrites `~/.config/{git,ssh}/machine.config` and `~/.gnupg/*.conf` every
+time, so hand edits there get lost. Machine-specific shell exports go in `~/.zshrc`,
+which is a local file that just sources the repo's config. Add `--non-interactive` to
+skip the identity and key prompts.
 
-## 🧰 Language runtimes
+`uninstall` also removes your SSH keys from the macOS Keychain. It leaves
+`machine.config`, the GnuPG files, and the line in `~/.zshrc` alone.
 
-Node, Go, Python, Rust, uv, duckdb, gopls, and the global npm tools come from
-[mise](https://mise.jdx.dev), configured in `mise/.config/mise/config.toml` and pinned
-exactly by `mise.lock` next to it.
+If completions ever look stale, `clear-caches` wipes the shell caches.
 
-- Projects can pin their own versions with `mise.toml`, `.tool-versions`, `.nvmrc`,
-  `.node-version`, `.python-version`, `.go-version`, or `go.mod`; mise switches on `cd`.
-  If a project pins a version you don't have, mise warns; run `mise install` there.
-  Those installs don't touch this repo's `mise.lock`.
-- Projects with a `flake.nix` get their dev shell via direnv: add `use flake` to an
-  `.envrc` and run `direnv allow`.
-- `go install` puts binaries in `~/go/bin`, on PATH in every shell (last, so they never
-  shadow a runtime or Nix tool), whichever Go version a project uses. Clear it with
-  `rm ~/go/bin/*` whenever you like.
-- To move a whole line (say Node 24 → 26), change the prefix in `config.toml`, then
-  `dotfiles upgrade` and commit the config and `mise.lock`.
+## What gets linked
 
-## ⌨️ Editor & terminal
-
-- **Neovim plugins** are managed by [lazy.nvim](https://lazy.folke.io/) and pinned in
-  `lazy-lock.json` — update on your terms with `:Lazy sync`; nothing auto-updates.
-- **Tmux sessions** auto-save every 15 minutes and restore on launch (resurrect +
-  continuum), keeping pane contents across restarts.
-
-Handy keys: `<Space>ff` find files · `<Space>fg` grep · `<Space>e` file explorer ·
-`Ctrl-a Ctrl-s` / `Ctrl-a Ctrl-r` save/restore a tmux session.
-
-To reset Neovim completely: `rm -rf ~/.local/share/nvim` and start `nvim`; it
-reinstalls plugins from `lazy-lock.json`.
-
-Some tools write back into the repo because their config is a symlink: `:Lazy sync`
-updates `lazy-lock.json`, `upgrade` updates `mise.lock`, and `gh config set` edits
-`gh/config.yml` (gh auth stays in the untracked `~/.config/gh/hosts.yml`).
-
-## 📁 What gets linked
-
-| Config | Location |
-|--------|----------|
-| Shell | `~/.config/zsh/dotfiles.zsh`, `~/.zprofile` (`~/.zshrc` stays a local file that sources `dotfiles.zsh`; put machine-specific exports there) |
-| Git | `~/.gitconfig` (+ machine-specific include) |
-| SSH | `~/.ssh/config` (+ machine-specific include) |
-| Tmux | `~/.tmux.conf` |
+| Config | Where |
+|---|---|
+| zsh | `~/.config/zsh/dotfiles.zsh`, `~/.zprofile` |
+| Git | `~/.gitconfig`, plus `~/.config/git/machine.config` |
+| SSH | `~/.ssh/config`, plus `~/.config/ssh/machine.config` |
+| tmux | `~/.tmux.conf` |
 | Neovim | `~/.config/nvim/` |
-| Starship | `~/.config/starship.toml` |
+| Starship, dircolors | `~/.config/starship.toml`, `~/.dircolors` |
+| mise | `~/.config/mise/` |
+| direnv, gh, gopls | `~/.config/direnv/`, `~/.config/gh/config.yml`, `~/.config/gopls/` |
+| Claude Code | `~/.claude/` (settings, `/commit`, skills) |
 
-Personal, machine-specific settings live in `~/.config/git/` and `~/.config/ssh/` and
-are **never** committed to the repo.
+If a real file is already sitting where a link needs to go (a fresh Mac usually has a
+`~/.gitconfig`), install moves it to `<file>.pre-dotfiles` first.
 
-## 🔒 Security
+Some tools write back into the repo through these links: `:Lazy sync` updates
+`lazy-lock.json`, `dotfiles upgrade` updates `mise.lock`, and `gh config set` edits
+`gh/config.yml`. Commit those like any other change.
 
-- **GPG-signed** commits and tags, required by default.
-- **Per-machine** SSH and GPG keys; private data stays in your XDG config, never the repo.
-- **HTTPS-only** network operations and secure `600`/`700` permissions on config files —
-  the shell warns you on startup if anything drifts.
-- GitHub HTTPS URLs are rewritten to SSH (`git/.gitconfig`), so clones (including Go
-  modules) need a loaded SSH key.
-- Committed a secret by accident? Revoke and rotate it first (new key, re-run
-  `install`), then purge it from history with `git filter-repo`.
+## Adding a config or a tool
 
-## 🤝 Make it yours
-
-Add any tool's config in three steps:
+A config goes in a package directory laid out like `$HOME`:
 
 ```bash
-mkdir mytool                  # add your config files here (mirroring their target paths)
+mkdir -p mytool/.config/mytool    # put the files in here
 echo "mytool" >> packages.config
 dotfiles update
 ```
 
-To add the tool itself:
+To drop a package, run `dotfiles uninstall` before deleting its line from
+`packages.config`, or its links get left behind.
 
-- **A CLI program:** add it to `nix/packages.nix` (any name from
-  [search.nixos.org](https://search.nixos.org/packages)), then `dotfiles update`.
-- **A language runtime, or something you'd `npm i -g` / `go install`:** add it to
-  `mise/.config/mise/config.toml`, then `cd ~ && mise lock --global` and
-  `dotfiles update`.
-- **A GUI app:** add its cask to `homebrew.casks` in `nix/darwin.nix`.
+The tool itself goes in exactly one place (`just check` fails if it's in two):
 
-Each tool has one owner; `nix flake check` fails if one shows up in two places.
+- CLI tool: `nix/packages.nix`, by its name on
+  [search.nixos.org](https://search.nixos.org/packages)
+- Runtime, or anything you'd `npm i -g` or `go install`: `mise/.config/mise/config.toml`,
+  then `cd ~ && mise lock --global`
+- GUI app: `homebrew.casks` in `nix/darwin.nix`
 
-## 🧪 Checks
+Then `dotfiles update`. A brand-new file under `nix/` has to be `git add`ed first, or
+Nix won't see it.
 
-Run `just check` before committing; CI runs the same recipes on every PR (`just
---list` shows them all):
+## Language runtimes
 
-- `just lint`: `nix flake check` (shell syntax with `zsh -n` plus shellcheck for bash
-  scripts, a dry-run `stow` of every package, a guard against `/nix/store` paths in
-  configs, and a check that no tool has two owners), then the macOS system config
-  evaluates (it isn't built: that would compile gnupg). Without Nix it runs the
-  `nix/checks/*.sh` scripts directly.
-- `just lock`: `mise.lock` is in sync with `config.toml`.
+Node, Go, Python, Rust, uv, duckdb, gopls, and the global npm tools come from
+[mise](https://mise.jdx.dev). `config.toml` holds version prefixes (`node = "24"`) and
+`mise.lock` pins the exact versions.
 
-`just test-install` is the fresh-install test: install twice, check nothing tracked
-changed, then `status` must pass. It changes the machine it runs on, so it runs on a
-clean macOS runner (`.github/workflows/e2e-darwin.yml`): on PRs that touch the install
-(Nix, mise, shell, `dotfiles.sh`, the `justfile`), on `main`, weekly, and on demand
-with `just test-macos`. Each run builds gnupg 2.5 from source (it isn't in Nix's public
-cache), so expect about 25 minutes.
+In a project, mise picks up `.nvmrc`, `.node-version`, `.go-version`, `go.mod`,
+`.python-version`, `.tool-versions`, and `mise.toml` when you `cd` in. If it wants a
+version you don't have, mise warns; run `mise install` there. Those installs don't
+touch the repo's `mise.lock`.
 
----
+`go install` puts binaries in `~/go/bin`, which is on PATH no matter which Go version
+a project uses. It's last on PATH, so nothing in there can shadow a real tool. Empty it
+whenever you like.
 
-How it works and the rules for changing it: [CLAUDE.md](CLAUDE.md). Where it's
-heading: [the Nix + mise migration plan](docs/plans/2026-12-nix-migration.md).
+For a project with a `flake.nix`, `echo "use flake" > .envrc && direnv allow` gets you
+its dev shell.
+
+To jump a major version (Node 24 to 26, say), change the prefix in `config.toml`, run
+`dotfiles upgrade`, and commit both files.
+
+## Neovim and tmux
+
+Plugins are pinned in `lazy-lock.json` and only change when you run `:Lazy sync`. To
+start Neovim over from scratch, `rm -rf ~/.local/share/nvim` and open it again; it
+reinstalls from the lockfile.
+
+tmux saves sessions every 15 minutes and restores them when it starts, pane contents
+included.
+
+| Keys | Does |
+|---|---|
+| `<Space>ff` | find files |
+| `<Space>fg` | grep |
+| `<Space>e` | file explorer |
+| `Ctrl-a Ctrl-s` | save tmux session |
+| `Ctrl-a Ctrl-r` | restore tmux session |
+
+## Security
+
+Commits and tags are GPG-signed. The shell checks key and config permissions at
+startup and warns (it never blocks) if something's too open.
+
+Git rewrites GitHub HTTPS URLs to SSH, so any clone, Go modules included, needs an SSH
+key loaded.
+
+If you commit a secret, rotate it first (new key, rerun `install`), then scrub it from
+history with `git filter-repo`.
+
+## Working on the repo
+
+Run `just check` before committing; `just --list` shows the rest. CI runs the same
+check on every PR. If a PR changes anything the install uses, CI also does a full
+install on a fresh Mac, which takes about 20 minutes, mostly building gnupg.
+
+[CLAUDE.md](CLAUDE.md) covers how it all fits together and the rules for changing it.
+The [migration plan](docs/plans/2026-12-nix-migration.md) covers where it's going.
