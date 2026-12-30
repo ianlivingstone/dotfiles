@@ -135,8 +135,11 @@ just install-affected [base] [head]    # does this diff need that test? (CI deci
   instead (on both OSes).
 - Linux: zsh, the login shell, is the system's (`apt install zsh`), never Nix's, so a
   broken Nix can't lock you out over SSH. No sudo: `update` is `nix profile`. The
-  hostname is left alone. Test changes in Docker (`ubuntu:24.04`, Determinate
-  installer with `--init none`) before waiting on CI.
+  hostname is left alone. Ubuntu's `/etc/zsh/zshrc` runs its own `compinit`, which
+  aborts on group-writable fpath dirs, so `install` puts `skip_global_compinit=1` in
+  `~/.zshenv`. Test changes in Docker (`ubuntu:24.04`, Determinate installer with
+  `--init none`) before waiting on CI; Docker runs as root, so it misses permission
+  problems a CI runner's user hits.
 - Large binaries in `/nix/store` start slowly on macOS (the launch security check is
   re-run every time; ~150 ms for mise's 180 MB), which is why mise comes from Homebrew.
   Every Nix binary pays a one-time check after an update.

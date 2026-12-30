@@ -234,6 +234,7 @@ link_dotfiles() {
     echo -e "${YELLOW}🔗 Linking dotfiles...${NC}"
     stow_all --restow
     ensure_zshrc_loader
+    ensure_zshenv_skip_compinit
 }
 
 # Run from $HOME so a project's mise.toml in the current directory doesn't apply.
@@ -735,6 +736,21 @@ ensure_zshrc_loader() {
         cat "$tmp" > "$zshrc"
         rm -f "$tmp"
         echo "   Added dotfiles loader to existing ~/.zshrc"
+    fi
+}
+
+# Debian/Ubuntu's /etc/zsh/zshrc runs its own compinit before ~/.zshrc, without -u, so
+# a group-writable fpath dir makes it prompt and abort in non-interactive shells.
+# shell/core.sh runs compinit itself; this variable (read only by Debian's zshrc) turns
+# the global one off. It has to be set in ~/.zshenv, the only user file read before
+# /etc/zsh/zshrc. Like ~/.zshrc, ~/.zshenv stays a real machine-local file.
+ensure_zshenv_skip_compinit() {
+    [[ "$(uname)" == "Linux" ]] || return 0
+    local zshenv="$HOME/.zshenv"
+    local line='skip_global_compinit=1'
+    if [[ ! -e "$zshenv" ]] || ! grep -qxF "$line" "$zshenv"; then
+        printf '%s\n' "# dotfiles: shell/core.sh runs compinit, skip Debian's global one" "$line" >> "$zshenv"
+        echo "   Added skip_global_compinit=1 to ~/.zshenv"
     fi
 }
 
