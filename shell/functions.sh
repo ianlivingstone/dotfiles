@@ -101,7 +101,8 @@ dotfiles_status() {
     echo "🛠️  Development Environment:"
 
     # Core System Tools - consolidated check
-    local core_tools=(git zsh stow brew mise just jq rg luarocks gpg)
+    local core_tools=(git zsh stow mise just jq rg luarocks gpg)
+    [[ "$OSTYPE" == darwin* ]] && core_tools+=(brew)
     local missing_tools=()
 
     for tool in "${core_tools[@]}"; do
@@ -184,9 +185,11 @@ dotfiles_status() {
         else
             echo "   ❌ Docker: Version detection failed"
         fi
-    else
-        echo "   ❌ Docker: Not installed"
+    elif [[ "$OSTYPE" == darwin* ]]; then
+        echo "   ❌ Docker: Not installed (it's a cask in nix/darwin.nix)"
         (( missing++ ))
+    else
+        echo "   ➖ Docker: Not installed (not managed here on Linux)"
     fi
     echo
 
@@ -303,8 +306,9 @@ dotfiles_status() {
         echo "$shell_err" | head -5 | sed 's/^/       /'
         (( missing++ ))
     fi
-    if [[ -x /run/current-system/sw/bin/git ]]; then
-        if [[ "$shell_git" == /run/current-system/sw/bin/git ]]; then
+    local nix_bin="$(nix_tools_bin)"
+    if [[ -x "$nix_bin/git" ]]; then
+        if [[ "$shell_git" == "$nix_bin/git" ]]; then
             echo "   ✅ Nix tools come first on PATH"
         else
             echo "   ❌ git resolves to $shell_git, shadowing Nix's (check PATH order in shell/core.sh)"
@@ -315,12 +319,14 @@ dotfiles_status() {
     # Pinned versions: Nix tools (flake.lock) and runtimes (mise.lock, listed above)
     echo
     echo "📌 Pins:"
-    if [[ -L /nix/var/nix/profiles/system ]]; then
-        local generation="${$(readlink /nix/var/nix/profiles/system)#system-}"
-        generation="${generation%-link}"
-        local generations=(/nix/var/nix/profiles/system-*-link(Nn))  # (n): numeric order
-        local newest="${${generations[-1]:t}#system-}"
-        newest="${newest%-link}"
+    local profile="$(nix_tools_profile)"
+    if [[ -L "$profile" ]]; then
+        # <profile> -> <name>-<N>-link
+        local name="${profile:t}"
+        local generation="${$(readlink "$profile"):t}"
+        generation="${${generation#$name-}%-link}"
+        local generations=("$profile"-*-link(Nn))  # (n): numeric order
+        local newest="${${${generations[-1]:t}#$name-}%-link}"
         if [[ "$generation" != "$newest" ]]; then
             # Not a failure (rolling back is deliberate), but say so: nothing else would.
             echo "   ⚠️  Nix tools: generation $generation, rolled back from $newest (./dotfiles.sh update re-applies this checkout)"
@@ -391,7 +397,7 @@ validate_security_permissions() {
     # Check and optionally fix file permissions
     for file in "${secure_files[@]}"; do
         if [[ -f "$file" ]]; then
-            local perms=$(stat -f %A "$file" 2>/dev/null || stat -c %a "$file" 2>/dev/null || echo "unknown")
+            local perms=$(file_mode "$file")
             if [[ "$perms" != "600" ]]; then
                 if [[ "$auto_fix" == "true" ]]; then
                     if chmod 600 "$file" 2>/dev/null; then
@@ -409,7 +415,7 @@ validate_security_permissions() {
     # Check and optionally fix directory permissions
     for dir in "${secure_dirs[@]}"; do
         if [[ -d "$dir" ]]; then
-            local perms=$(stat -f %A "$dir" 2>/dev/null || stat -c %a "$dir" 2>/dev/null || echo "unknown")
+            local perms=$(file_mode "$dir")
             # These hold keys/identity — require 700; 755 lets other local users traverse them.
             if [[ "$perms" != "700" ]]; then
                 if [[ "$auto_fix" == "true" ]]; then
@@ -428,7 +434,7 @@ validate_security_permissions() {
     # Check and optionally fix SSH key permissions specifically
     for key in ~/.ssh/id_*(N); do
         if [[ -f "$key" ]] && [[ "$key" != *.pub ]]; then
-            local perms=$(stat -f %A "$key" 2>/dev/null || stat -c %a "$key" 2>/dev/null || echo "unknown")
+            local perms=$(file_mode "$key")
             if [[ "$perms" != "600" ]]; then
                 if [[ "$auto_fix" == "true" ]]; then
                     if chmod 600 "$key" 2>/dev/null; then
@@ -447,7 +453,7 @@ validate_security_permissions() {
     local managed_config_dirs=("$HOME/.config/git" "$HOME/.config/ssh" "$HOME/.config/gpg" "$HOME/.config/nvim")
     for config_dir in "${managed_config_dirs[@]}"; do
         if [[ -d "$config_dir" ]]; then
-            local perms=$(stat -f %A "$config_dir" 2>/dev/null || stat -c %a "$config_dir" 2>/dev/null || echo "unknown")
+            local perms=$(file_mode "$config_dir")
             if [[ "$perms" != "700" ]]; then
                 if [[ "$auto_fix" == "true" ]]; then
                     if chmod 700 "$config_dir" 2>/dev/null; then

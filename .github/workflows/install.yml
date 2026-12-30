@@ -1,8 +1,9 @@
-name: macOS install
+name: Install
 
-# Full fresh install on a clean macOS runner, then `status` (fails if anything's missing).
+# Full fresh install on clean macOS and Ubuntu (x86_64, aarch64) runners, then `status`
+# (fails if anything's missing).
 # Runs on PRs and pushes to main that touch the install (`just install-affected`),
-# weekly to catch drift (casks, upstream downloads), and on demand (`just test-macos`).
+# weekly to catch drift (casks, upstream downloads), and on demand (`just test-ci`).
 #
 # It starts on every PR, not via `paths:`, because `install` is a required check on
 # main: a workflow that never starts leaves the check pending forever, while a skipped
@@ -44,20 +45,50 @@ jobs:
           fi
           echo "install=$result" >> "$GITHUB_OUTPUT"
 
-  install:
+  # One job, three machines: the same test, step for step.
+  fresh-install:
     needs: changes
     # Runs unless `changes` said no: if `changes` itself fails, test anyway.
     if: ${{ !cancelled() && needs.changes.outputs.install != 'false' }}
-    runs-on: macos-latest
-    timeout-minutes: 180
+    name: fresh install (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, runner: macos-latest }
+          - { name: Ubuntu x86_64, runner: ubuntu-24.04 }
+          - { name: Ubuntu aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     env:
       GITHUB_TOKEN: ${{ github.token }} # mise downloads from GitHub releases
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # dotfiles.sh is zsh. macOS ships it; on Ubuntu it's the system's, and the login shell.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
       # No Nix store cache: gnupg 2.5 (nix/gnupg.nix) isn't in the public binary cache,
-      # so every run builds it (~15 min). cache-nix-action can't restore into
-      # Determinate Nix (its database merge expects upstream Nix's schema).
+      # so every run builds it. cache-nix-action can't restore into Determinate Nix
+      # (its database merge expects upstream Nix's schema).
       # Install twice, nothing tracked changes, status passes (see the justfile).
       - name: Fresh install
         run: nix run --inputs-from . nixpkgs#just -- test-install
+
+  # The required check. A skipped matrix job reports under its bare name, never per OS,
+  # so requiring the per-OS names would leave a docs-only PR pending forever. This job
+  # always runs and passes when every OS passed, or when the matrix was skipped because
+  # `changes` found nothing it covers (not because the run was cancelled).
+  install:
+    needs: [changes, fresh-install]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          AFFECTED: ${{ needs.changes.outputs.install }}
+          RESULT: ${{ needs.fresh-install.result }}
+        run: |
+          echo "changes: $CHANGES (install needed: $AFFECTED), fresh-install: $RESULT"
+          [[ "$RESULT" == success ]] && exit 0
+          [[ "$RESULT" == skipped && "$CHANGES" == success && "$AFFECTED" == false ]]

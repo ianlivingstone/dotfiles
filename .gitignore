@@ -52,3 +52,7 @@ credentials
 **/.gnupg/
 known_hosts
 authorized_keys
+# Only the shared config is tracked. If ~/.ssh is ever a symlink into the repo, ssh
+# and ssh-keygen write their files here.
+ssh/.ssh/*
+!ssh/.ssh/config

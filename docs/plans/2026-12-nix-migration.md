@@ -322,6 +322,9 @@ Starts only after Phases 0–3 are complete and verified on every Mac.
 5. Docs: `README.md` "Ubuntu (remote)" section, `CLAUDE.md` Linux notes, `shell/AGENTS.md` (nix-daemon sourcing)
 
 #### Recommendation 4.2: Commit signing and keys on the remote box
+
+> **Superseded (2026-12-30):** the box gets its own GPG and SSH keys, generated there and added to GitHub; `install` picks them up as on macOS. The forwarding design below is kept for reference only.
+
 **Type**: New Feature
 **Effort**: Medium
 **Impact**: High
@@ -504,7 +507,7 @@ After 0.1, only these files carry context, and each phase updates them in the sa
 
 - [x] Ubuntu architecture: **both** x86_64 and aarch64 (CI matrix in 4.3)
 - [x] Ubuntu machine: **remote** over SSH; added **after** the macOS conversion (Phase 4)
-- [ ] Remote signing: does anything need to sign while you're *not* connected (cron, unattended agents)? If yes, use the subkey fallback instead of agent forwarding
+- [x] Remote signing: **the box gets its own GPG and SSH keys** (decided 2026-12-30), not agent forwarding, so it can sign while you're disconnected. `install` finds a local key the same way on both OSes; 4.2's forwarding steps are dropped
 - [x] Rust: mise `rust` (wraps rustup), pinned to an exact version — works in the spike
 - [x] Python: mise owns interpreters (3.14 → 3.14.11 in the lock); uv from mise uses them
 - [x] duckdb: from mise (aqua backend) — nixpkgs has 1.5.5 vs 2.0.1

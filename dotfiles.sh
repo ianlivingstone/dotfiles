@@ -13,14 +13,16 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 source "$DOTFILES_DIR/shell/utils.sh"
 
 # Find the Nix-installed tools (stow, git, ...) whatever shell called this script: CI
-# steps and fresh installs don't have nix-darwin's profile on PATH. Re-run after
-# darwin-rebuild, which creates it on a first install.
-use_nix_system_path() {
-    [[ -d /run/current-system/sw/bin ]] || return 0
-    path=(/run/current-system/sw/bin ${path:#/run/current-system/sw/bin})
+# steps and fresh installs don't have the profile on PATH. Re-run after apply_tools,
+# which creates it on a first install.
+use_nix_tools_path() {
+    local bin
+    bin="$(nix_tools_bin)"
+    [[ -d "$bin" ]] || return 0
+    path=("$bin" ${path:#$bin})
     rehash
 }
-use_nix_system_path
+use_nix_tools_path
 
 # XDG Base Directory - use centralized function
 XDG_CONFIG_DIR="$(get_xdg_config_dir)"
@@ -77,40 +79,46 @@ show_help() {
     echo "Options:"
     echo "  --non-interactive   Skip identity/key/hostname prompts (CI, re-provisioning)"
     echo ""
-    echo "Applying Nix tools runs sudo (nix-darwin manages the system profile)."
+    echo "On macOS, applying Nix tools runs sudo (nix-darwin manages the system profile)."
 }
 
-# --- OS-specific steps (Phase 4 of the migration plan adds the Linux branches) ---
+# --- OS-specific steps: macOS (nix-darwin + Homebrew) and Linux (tested on Ubuntu) ---
 
 unsupported_os() {
-    echo -e "${RED}❌ $(uname -s) isn't supported yet (Ubuntu: migration plan, Phase 4)${NC}"
+    echo -e "${RED}❌ $(uname -s) isn't supported (macOS and Linux only)${NC}"
     return 1
 }
 
-# Homebrew and Nix must already be installed. Both installers need sudo and a human
-# watching, so print the commands instead of piping them into a shell from here.
+# Nix (and on macOS, Homebrew) must already be installed. The installers need sudo and
+# a human watching, so print the commands instead of piping them into a shell from here.
 bootstrap_os() {
+    local missing=0
     case "$(uname -s)" in
         Darwin)
-            local missing=0
             if ! command -v brew &> /dev/null; then
                 echo -e "${RED}❌ Homebrew not found.${NC} Install it with:"
                 echo "   /bin/bash -c \"\$($SECURE_CURL -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
                 missing=1
             fi
-            if ! command -v nix &> /dev/null; then
-                echo -e "${RED}❌ Nix not found.${NC} Install it with:"
-                echo "   $SECURE_CURL -sSfL https://install.determinate.systems/nix | sh -s -- install"
-                missing=1
-            fi
-            return $missing
             ;;
-        *) unsupported_os ;;
+        Linux)
+            # Not fatal, but Neovim's treesitter parsers and Rust crates need a C compiler.
+            if ! command -v cc &> /dev/null; then
+                echo -e "${YELLOW}⚠️  No C compiler.${NC} Install one with: sudo apt-get install -y build-essential"
+            fi
+            ;;
+        *) unsupported_os; return 1 ;;
     esac
+    if ! command -v nix &> /dev/null; then
+        echo -e "${RED}❌ Nix not found.${NC} Install it with:"
+        echo "   $SECURE_CURL -sSfL https://install.determinate.systems/nix | sh -s -- install"
+        missing=1
+    fi
+    return $missing
 }
 
-# Build and activate the Nix-managed tools and casks (nix/darwin.nix). The flake only
-# sees files git tracks: stage new files under nix/ before running this.
+# Build and activate the Nix-managed tools (and on macOS, casks: nix/darwin.nix). The
+# flake only sees files git tracks: stage new files under nix/ before running this.
 apply_tools() {
     case "$(uname -s)" in
         Darwin)
@@ -125,29 +133,50 @@ apply_tools() {
                 system="$(nix build --no-link --print-out-paths --impure "$DOTFILES_DIR#darwinConfigurations.default.system")"
                 sudo "$system/sw/bin/darwin-rebuild" switch --flake "$flake" --impure
             fi
-            use_nix_system_path
+            ;;
+        Linux)
+            # Our own profile (nix_tools_profile in shell/utils.sh) holds only
+            # packages.default, so upgrading --all touches nothing else. An upgrade that
+            # changes nothing doesn't add a generation.
+            local profile
+            profile="$(nix_tools_profile)"
+            echo -e "${BLUE}❄️  Applying nix/packages.nix to $profile...${NC}"
+            if [[ -L "$profile" ]]; then
+                nix profile upgrade --profile "$profile" --all
+            else
+                mkdir -p "${profile:h}"
+                nix profile add --profile "$profile" "$DOTFILES_DIR#default"
+            fi
             ;;
         *) unsupported_os ;;
     esac
+    use_nix_tools_path
 }
 
 rollback_tools() {
     case "$(uname -s)" in
         Darwin) sudo darwin-rebuild switch --rollback ;;
+        Linux) nix profile rollback --profile "$(nix_tools_profile)" ;;
         *) unsupported_os ;;
     esac
-    echo -e "${BLUE}💡 Only Nix tools and the Homebrew app list rolled back. Links and runtimes (mise) are unchanged.${NC}"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        echo -e "${BLUE}💡 Only Nix tools and the Homebrew app list rolled back. Links and runtimes (mise) are unchanged.${NC}"
+    else
+        echo -e "${BLUE}💡 Only Nix tools rolled back. Links and runtimes (mise) are unchanged.${NC}"
+    fi
     echo -e "${BLUE}   ./dotfiles.sh update re-applies this checkout and undoes the rollback: revert the change in git first.${NC}"
 }
 
 # --- Shared steps ---
 
-# Everything here should exist once apply_tools has run (casks and mise come from
-# Homebrew via nix-darwin; the rest from nix/packages.nix).
+# Everything here should exist once apply_tools has run: nix/packages.nix everywhere,
+# plus (macOS) mise and the casks from Homebrew via nix-darwin. zsh is the system's.
 check_dependencies() {
-    local missing_deps=() tool
-    for tool in stow git zsh nvim tmux tig rg jq just gh tree-sitter shellcheck cmake \
-                luarocks starship gpg direnv mise claude docker; do
+    local missing_deps=() tool tools
+    tools=(stow git zsh nvim tmux tig rg jq just gh tree-sitter shellcheck cmake \
+           luarocks starship gpg direnv mise)
+    [[ "$(uname -s)" == Darwin ]] && tools+=(claude docker)
+    for tool in "${tools[@]}"; do
         command -v "$tool" &> /dev/null || missing_deps+=("$tool")
     done
 
@@ -188,7 +217,7 @@ stow_all() {
         if [[ "$action" == "--delete" ]]; then
             [[ -d "$target" ]] || continue
         else
-            mkdir -p "$target"
+            [[ -d "$target" ]] || mkdir -p -m 700 "$target"  # status wants 700 (~/.config/nvim)
             move_aside_conflicts "$package" "$target"
         fi
         echo "   $package → $target"
@@ -197,9 +226,11 @@ stow_all() {
 }
 
 link_dotfiles() {
-    # Pre-create so stow links the file, not the whole dir (which would make zsh
-    # write anything it puts in ~/.config/zsh into the repo).
+    # Pre-create so stow links the files, not the whole dir: a folded dir sends
+    # everything written there into the repo (zsh's files; for ~/.ssh, known_hosts,
+    # agent state, and keys from ssh-keygen).
     mkdir -p "$HOME/.config/zsh"
+    [[ -d "$HOME/.ssh" ]] || mkdir -m 700 "$HOME/.ssh"
     echo -e "${YELLOW}🔗 Linking dotfiles...${NC}"
     stow_all --restow
     ensure_zshrc_loader
@@ -396,7 +427,7 @@ detect_gpg_keys() {
     # Check if gpg is available
     if ! command -v gpg &> /dev/null; then
         echo -e "${RED}❌ GPG not found, but commit signing is required.${NC}"
-        echo -e "${BLUE}💡 Install it (brew install gnupg), then re-run install.${NC}"
+        echo -e "${BLUE}💡 It comes from nix/packages.nix: run ./dotfiles.sh update, then install.${NC}"
         return 1
     fi
 
@@ -405,6 +436,7 @@ detect_gpg_keys() {
     if [ ${#gpg_keys[@]} -eq 0 ]; then
         echo -e "${RED}❌ No GPG private keys found, but commit signing is required.${NC}"
         echo -e "${BLUE}💡 Generate one: gpg --full-generate-key   (then re-run ./dotfiles.sh install)${NC}"
+        echo -e "${BLUE}   Then add it to GitHub so commits show as verified: gpg --armor --export <key-id> | gh gpg-key add -${NC}"
         echo ""
         return 1
     fi
@@ -598,21 +630,24 @@ EOF
             echo "    IdentityFile $key" >> "$ssh_config"
         done
         echo "    IdentitiesOnly yes" >> "$ssh_config"
-        echo "    UseKeychain yes" >> "$ssh_config"
+        # UseKeychain is Apple's patch to OpenSSH; anywhere else it's a config error.
+        [[ "$(uname -s)" == Darwin ]] && echo "    UseKeychain yes" >> "$ssh_config"
         echo "    AddKeysToAgent yes" >> "$ssh_config"
         echo "" >> "$ssh_config"
         echo -e "${GREEN}✅ SSH key configuration saved${NC}"
 
-        # Add encrypted keys to keychain
-        echo ""
-        echo -e "${BLUE}🔐 Setting up SSH keychain integration...${NC}"
-        for key in "${SSH_SELECTED_KEYS[@]}"; do
-            if is_ssh_key_encrypted "$key"; then
-                add_ssh_key_to_keychain "$key" || true
-            else
-                echo "⚠️  Key $(basename "$key") is not encrypted, keychain not needed"
-            fi
-        done
+        # Add encrypted keys to the macOS Keychain
+        if [[ "$(uname -s)" == Darwin ]]; then
+            echo ""
+            echo -e "${BLUE}🔐 Setting up SSH keychain integration...${NC}"
+            for key in "${SSH_SELECTED_KEYS[@]}"; do
+                if is_ssh_key_encrypted "$key"; then
+                    add_ssh_key_to_keychain "$key" || true
+                else
+                    echo "⚠️  Key $(basename "$key") is not encrypted, keychain not needed"
+                fi
+            done
+        fi
     else
         echo "# No SSH keys selected" >> "$ssh_config"
     fi
@@ -628,6 +663,12 @@ configure_hostname() {
 
     local current_hostname=$(hostname -s)
     echo -e "${YELLOW}Current hostname: $current_hostname${NC}"
+
+    # A remote Linux box's hostname is usually the provider's to set.
+    if [[ "$(uname -s)" != Darwin ]]; then
+        echo -e "${BLUE}📋 Leaving the hostname alone on Linux (sudo hostnamectl hostname <name> to change it)${NC}"
+        return 0
+    fi
 
     local new_hostname=""
     # If not in a terminal (non-interactive), keep current hostname
@@ -784,26 +825,32 @@ uninstall_dotfiles() {
         exit 1
     fi
 
-    # Remove SSH keys from keychain before unstowing
-    echo -e "${BLUE}🔐 Removing SSH keys from macOS Keychain...${NC}"
+    # Remove SSH keys from the macOS Keychain before unstowing
     local xdg_config="$(get_xdg_config_dir)"
-    if [[ -f "$xdg_config/ssh/machine.config" ]]; then
-        grep "IdentityFile" "$xdg_config/ssh/machine.config" | while read -r line; do
-            local key_path=$(echo "$line" | awk '{print $2}' | sed "s|~|$HOME|")
-            if [[ -f "$key_path" ]]; then
-                remove_ssh_key_from_keychain "$key_path" || true
-            fi
-        done
-    else
-        echo "⚠️  No SSH configuration found, skipping keychain cleanup"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        echo -e "${BLUE}🔐 Removing SSH keys from macOS Keychain...${NC}"
+        if [[ -f "$xdg_config/ssh/machine.config" ]]; then
+            grep "IdentityFile" "$xdg_config/ssh/machine.config" | while read -r line; do
+                local key_path=$(echo "$line" | awk '{print $2}' | sed "s|~|$HOME|")
+                if [[ -f "$key_path" ]]; then
+                    remove_ssh_key_from_keychain "$key_path" || true
+                fi
+            done
+        else
+            echo "⚠️  No SSH configuration found, skipping keychain cleanup"
+        fi
+        echo ""
     fi
-    echo ""
 
     echo -e "${YELLOW}🔗 Unlinking dotfiles...${NC}"
     stow_all --delete
 
     echo -e "${GREEN}✅ Dotfiles uninstall complete!${NC}"
-    echo -e "${BLUE}💡 Nix tools stay installed; nix-darwin's uninstaller removes them:${NC} sudo nix run nix-darwin#darwin-uninstaller"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        echo -e "${BLUE}💡 Nix tools stay installed; nix-darwin's uninstaller removes them:${NC} sudo nix run nix-darwin#darwin-uninstaller"
+    else
+        echo -e "${BLUE}💡 Nix tools stay installed; remove them with:${NC} rm $(nix_tools_profile) && nix store gc"
+    fi
     echo -e "${BLUE}🔄 Please restart your shell to apply changes${NC}"
 }
 
@@ -900,14 +947,15 @@ upgrade_environment() {
     trap - ERR
 
     # --- Nix tools: new nixpkgs/nix-darwin revisions, then show what changed ---
-    local before
-    before="$(readlink -f /run/current-system 2>/dev/null)"
+    local before profile
+    profile="$(nix_tools_profile)"
+    before="$(readlink -f "$profile" 2>/dev/null)"
     echo -e "${BLUE}❄️  Nix: updating flake.lock...${NC}"
     (cd "$DOTFILES_DIR" && nix flake update)
     apply_tools
     if [[ -n "$before" ]]; then
         echo -e "${BLUE}📋 Changed packages:${NC}"
-        nix store diff-closures "$before" /run/current-system
+        nix store diff-closures "$before" "$(readlink -f "$profile")"
     fi
     echo ""
 
@@ -916,10 +964,12 @@ upgrade_environment() {
     (cd "$HOME" && mise upgrade --yes && mise lock --global)
     echo ""
 
-    # --- Homebrew: mise, casks, and anything installed by hand (not pinned) ---
-    echo -e "${BLUE}🍺 Homebrew: upgrading...${NC}"
-    brew update && brew upgrade --yes  # Homebrew 7 asks before upgrading by default
-    echo ""
+    # --- Homebrew (macOS): mise, casks, and anything installed by hand (not pinned) ---
+    if command -v brew &> /dev/null; then
+        echo -e "${BLUE}🍺 Homebrew: upgrading...${NC}"
+        brew update && brew upgrade --yes  # Homebrew 7 asks before upgrading by default
+        echo ""
+    fi
 
     # --- Neovim plugins (treesitter stays commit-pinned) ---
     if command -v nvim &> /dev/null; then
