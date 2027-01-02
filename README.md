@@ -70,6 +70,10 @@ skip the identity and key prompts.
 
 If completions ever look stale, `clear-caches` wipes the shell caches.
 
+If a macOS update breaks Nix (`nix` missing, or the `/nix` volume not mounted), run
+`sudo /nix/nix-installer repair`. Your login shell is Apple's `/bin/zsh`, so a
+terminal still opens.
+
 ## What gets linked
 
 | Config | Where |
@@ -168,7 +172,7 @@ history with `git filter-repo`.
 
 Run `just check` before committing; `just --list` shows the rest. CI runs the same
 check on every PR. If a PR changes anything the install uses, CI also does a full
-install on a fresh Mac, which takes about 20 minutes, mostly building gnupg.
+install on a fresh Mac and on fresh Ubuntu x86_64 and aarch64 machines. Ubuntu takes
+about 4 minutes; the Mac takes about 20, mostly building gnupg.
 
 [CLAUDE.md](CLAUDE.md) covers how it all fits together and the rules for changing it.
-The [migration plan](docs/plans/2026-12-nix-migration.md) covers where it's going.

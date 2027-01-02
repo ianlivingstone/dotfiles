@@ -1,7 +1,7 @@
 # Dotfiles
 
-Personal dotfiles for macOS and Ubuntu (x86_64, aarch64), managed with GNU Stow. Migration to
-Nix + mise is in progress: see `docs/plans/2026-12-nix-migration.md`.
+Personal dotfiles for macOS and Ubuntu (x86_64, aarch64): Nix for tools, mise for
+runtimes, GNU Stow for every file in `$HOME`.
 
 ## Who owns what
 
@@ -140,6 +140,8 @@ just install-affected [base] [head]    # does this diff need that test? (CI deci
   `~/.zshenv`. Test changes in Docker (`ubuntu:24.04`, Determinate installer with
   `--init none`) before waiting on CI; Docker runs as root, so it misses permission
   problems a CI runner's user hits.
+- When nixpkgs lags behind a tool, override the package (`nix/gnupg.nix` does this
+  for gnupg 2.5) or move the tool to mise's aqua backend (duckdb lives there).
 - Large binaries in `/nix/store` start slowly on macOS (the launch security check is
   re-run every time; ~150 ms for mise's 180 MB), which is why mise comes from Homebrew.
   Every Nix binary pays a one-time check after an update.
