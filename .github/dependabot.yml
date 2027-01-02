@@ -1,0 +1,11 @@
+# Bumps the SHA-pinned actions in .github/workflows. flake.lock and mise.lock are
+# bumped on purpose with `dotfiles upgrade`, not here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

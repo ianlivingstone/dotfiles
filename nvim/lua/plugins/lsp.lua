@@ -30,7 +30,7 @@ M.plugins = {
       local mason_lspconfig_ok, mason_lspconfig = pcall(require, "mason-lspconfig")
       if mason_lspconfig_ok then
         mason_lspconfig.setup({
-          ensure_installed = { "ts_ls", "biome", "lua_ls" }, -- gopls comes from gvm
+          ensure_installed = { "ts_ls", "biome", "lua_ls" }, -- gopls comes from mise
           automatic_enable = false, -- we call vim.lsp.enable() ourselves
         })
       end
@@ -96,7 +96,7 @@ M.plugins = {
         end,
       })
 
-      -- Go (gopls from gvm/PATH)
+      -- Go (gopls from mise, on PATH)
       vim.lsp.config("gopls", {
         cmd = { "gopls" },
         root_markers = { "go.mod", ".git" },
