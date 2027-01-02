@@ -14,6 +14,7 @@ local plugin_modules = {
   "plugins.colorscheme",
   "plugins.completion",
   "plugins.lsp",
+  "plugins.formatting",
   "plugins.telescope",
   "plugins.treesitter",
   "plugins.editor",
