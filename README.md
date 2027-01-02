@@ -85,7 +85,7 @@ terminal still opens.
 | Neovim | `~/.config/nvim/` |
 | Starship, dircolors | `~/.config/starship.toml`, `~/.dircolors` |
 | mise | `~/.config/mise/` |
-| direnv, gh, gopls | `~/.config/direnv/`, `~/.config/gh/config.yml`, `~/.config/gopls/` |
+| direnv, gh | `~/.config/direnv/`, `~/.config/gh/config.yml` |
 | Claude Code | `~/.claude/` (settings, `/commit`, skills) |
 
 If a real file is already sitting where a link needs to go (a fresh Mac usually has a

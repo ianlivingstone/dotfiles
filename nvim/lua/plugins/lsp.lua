@@ -14,7 +14,9 @@ end
 M.plugins = {
   {
     "neovim/nvim-lspconfig",
-    ft = { "typescript", "javascript", "go", "lua", "json", "typespec" }, -- load for these filetypes
+    -- Not lazy-loaded: lspconfig is only data (lsp/<name>.lua), and vim.lsp.enable()
+    -- attaches servers by filetype itself. (An ft list here once missed .tsx/.jsx.)
+    lazy = false,
     dependencies = {
       "williamboman/mason.nvim",
       "williamboman/mason-lspconfig.nvim",
@@ -43,6 +45,12 @@ M.plugins = {
         underline = true,
         update_in_insert = false,
         severity_sort = true,
+        -- Show the float after ]d / [d (the built-in maps). `jump.float` is deprecated.
+        jump = {
+          on_jump = function(_, bufnr)
+            vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+          end,
+        },
       })
 
       -- Shared capabilities for every server (nvim-cmp integration), applied via
@@ -64,8 +72,9 @@ M.plugins = {
         includeInlayFunctionLikeReturnTypeHints = true,
         includeInlayEnumMemberValueHints = true,
       }
+      -- (ts_ls and biome: lspconfig's root_dir finds the project; root_markers here would
+      -- be ignored. biome only attaches where there's a biome config.)
       vim.lsp.config("ts_ls", {
-        root_markers = { "package.json", "tsconfig.json", "jsconfig.json", ".git" },
         init_options = {
           preferences = {
             includeCompletionsForModuleExports = true,
@@ -84,16 +93,6 @@ M.plugins = {
             preferences = { includePackageJsonAutoImports = "auto" },
           },
         },
-      })
-
-      -- Biome (formatter/linter LSP)
-      vim.lsp.config("biome", {
-        root_markers = { "biome.json", "biome.jsonc", ".git" },
-        single_file_support = false,
-        on_attach = function(client, _)
-          client.server_capabilities.documentFormattingProvider = true
-          client.server_capabilities.documentRangeFormattingProvider = true
-        end,
       })
 
       -- Go (gopls from mise, on PATH)
@@ -124,6 +123,7 @@ M.plugins = {
             },
             analyses = {
               nilness = true,
+              shadow = true,
               unusedparams = true,
               unusedwrite = true,
               useany = true,
@@ -133,7 +133,7 @@ M.plugins = {
             staticcheck = true,
             directoryFilters = { "-.git", "-.vscode", "-.idea", "-.vscode-test", "-node_modules" },
             semanticTokens = true,
-            ["local"] = "",
+            ["local"] = "github.com/keycardlabs", -- group the org's imports after third-party
           },
         },
       })
@@ -171,20 +171,11 @@ M.plugins = {
           vim.keymap.set("n", "<C-k>", vim.lsp.buf.signature_help, vim.tbl_extend("force", opts, { desc = "Signature help" }))
           vim.keymap.set("n", "<leader>rn", vim.lsp.buf.rename, vim.tbl_extend("force", opts, { desc = "Rename" }))
           vim.keymap.set({ "n", "v" }, "<leader>ca", vim.lsp.buf.code_action, vim.tbl_extend("force", opts, { desc = "Code action" }))
-          vim.keymap.set("n", "gr", vim.lsp.buf.references, vim.tbl_extend("force", opts, { desc = "Go to references" }))
-          vim.keymap.set("n", "<leader>f", function()
-            vim.lsp.buf.format({ async = true })
-          end, vim.tbl_extend("force", opts, { desc = "Format" }))
-
-          -- Diagnostic keymaps (jump() replaces the deprecated goto_prev/goto_next)
+          -- References: the built-in grr. (A `gr` map here made every gr* map wait.)
+          -- Format: <leader>f, from conform (formatting.lua).
+          -- ]d / [d: built in; the float comes from jump.on_jump above.
           vim.keymap.set("n", "<leader>d", vim.diagnostic.open_float, vim.tbl_extend("force", opts, { desc = "Open diagnostic float" }))
-          vim.keymap.set("n", "[d", function()
-            vim.diagnostic.jump({ count = -1, float = true })
-          end, vim.tbl_extend("force", opts, { desc = "Previous diagnostic" }))
-          vim.keymap.set("n", "]d", function()
-            vim.diagnostic.jump({ count = 1, float = true })
-          end, vim.tbl_extend("force", opts, { desc = "Next diagnostic" }))
-          vim.keymap.set("n", "<leader>dl", vim.diagnostic.setloclist, vim.tbl_extend("force", opts, { desc = "Diagnostic loclist" }))
+          vim.keymap.set("n", "<leader>xl", vim.diagnostic.setloclist, vim.tbl_extend("force", opts, { desc = "Diagnostics to loclist" }))
 
           -- Go-specific: organize imports
           if vim.bo.filetype == "go" then
